@@ -19,10 +19,48 @@ export type OrbytMode = 'Study' | 'Build' | 'Focus' | 'Personal'
 export interface WorkspacePage {
   id: string
   workspace_id: string
+  parent_page_id?: string | null
+  pinned?: boolean
   title: string
   content: string
   icon: string
   mode: OrbytMode
+  created_at: string
+  updated_at: string
+}
+
+export type BlockType =
+  | 'paragraph'
+  | 'heading'
+  | 'bulleted_list'
+  | 'numbered_list'
+  | 'checklist'
+  | 'code'
+
+export interface BlockProperties {
+  level?: 1 | 2 | 3
+  checked?: boolean
+  language?: string
+  [key: string]: unknown
+}
+
+export interface PageBlock {
+  id?: string
+  page_id?: string
+  type: BlockType
+  content: string
+  properties?: BlockProperties
+  position: number
+  created_at?: string
+  updated_at?: string
+}
+
+export interface PageResourceLink {
+  id: string
+  page_id: string
+  title: string
+  url: string
+  position: number
   created_at: string
   updated_at: string
 }
@@ -38,6 +76,21 @@ export interface PagesResponse {
   ok: boolean
   pages?: WorkspacePage[]
   page?: WorkspacePage
+  deletedId?: string
+  error?: string
+}
+
+export interface BlocksResponse {
+  ok: boolean
+  blocks?: PageBlock[]
+  savedAt?: string
+  error?: string
+}
+
+export interface LinksResponse {
+  ok: boolean
+  links?: PageResourceLink[]
+  link?: PageResourceLink
   deletedId?: string
   error?: string
 }
@@ -92,7 +145,14 @@ export async function fetchWorkspacePages(
 }
 
 export async function createWorkspacePage(
-  page: { title: string; content?: string; icon?: string; mode: OrbytMode },
+  page: {
+    title: string
+    content?: string
+    icon?: string
+    mode: OrbytMode
+    parent_page_id?: string | null
+    initialBlocks?: Array<{ type: BlockType; content: string; properties?: BlockProperties }>
+  },
   token?: string
 ): Promise<WorkspacePage> {
   const res = await fetch('/api/workspace/pages', {
@@ -110,7 +170,13 @@ export async function createWorkspacePage(
 
 export async function updateWorkspacePage(
   id: string,
-  updates: { title?: string; content?: string; icon?: string; mode?: OrbytMode },
+  updates: {
+    title?: string
+    content?: string
+    icon?: string
+    mode?: OrbytMode
+    parent_page_id?: string | null
+  },
   token?: string
 ): Promise<WorkspacePage> {
   const res = await fetch(`/api/workspace/pages/${encodeURIComponent(id)}`, {
@@ -137,3 +203,389 @@ export async function deleteWorkspacePage(id: string, token?: string): Promise<v
     throw new Error(data.error || 'Failed to delete page')
   }
 }
+
+export async function fetchPageBlocks(pageId: string, token?: string): Promise<PageBlock[]> {
+  const res = await fetch(`/api/workspace/pages/${encodeURIComponent(pageId)}/blocks`, {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data: BlocksResponse = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to fetch blocks')
+  }
+  return data.blocks || []
+}
+
+export async function savePageBlocks(
+  pageId: string,
+  blocks: PageBlock[],
+  token?: string
+): Promise<{ blocks: PageBlock[]; savedAt: string }> {
+  const res = await fetch(`/api/workspace/pages/${encodeURIComponent(pageId)}/blocks`, {
+    method: 'PUT',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify({ blocks }),
+  })
+  const data: BlocksResponse = await res.json()
+  if (!data.ok || !data.blocks) {
+    throw new Error(data.error || 'Failed to save blocks')
+  }
+  return { blocks: data.blocks, savedAt: data.savedAt || new Date().toISOString() }
+}
+
+export async function fetchPageLinks(pageId: string, token?: string): Promise<PageResourceLink[]> {
+  const res = await fetch(`/api/workspace/pages/${encodeURIComponent(pageId)}/links`, {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data: LinksResponse = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to fetch resource links')
+  }
+  return data.links || []
+}
+
+export async function createPageLink(
+  pageId: string,
+  link: { title: string; url: string },
+  token?: string
+): Promise<PageResourceLink> {
+  const res = await fetch(`/api/workspace/pages/${encodeURIComponent(pageId)}/links`, {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify(link),
+  })
+  const data: LinksResponse = await res.json()
+  if (!data.ok || !data.link) {
+    throw new Error(data.error || 'Failed to create resource link')
+  }
+  return data.link
+}
+
+export async function updatePageLink(
+  linkId: string,
+  updates: { title?: string; url?: string },
+  token?: string
+): Promise<PageResourceLink> {
+  const res = await fetch(`/api/workspace/links/${encodeURIComponent(linkId)}`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify(updates),
+  })
+  const data: LinksResponse = await res.json()
+  if (!data.ok || !data.link) {
+    throw new Error(data.error || 'Failed to update resource link')
+  }
+  return data.link
+}
+
+export async function deletePageLink(linkId: string, token?: string): Promise<void> {
+  const res = await fetch(`/api/workspace/links/${encodeURIComponent(linkId)}`, {
+    method: 'DELETE',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data: LinksResponse = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to delete resource link')
+  }
+}
+
+export interface PageTreeNode {
+  page: WorkspacePage
+  children: PageTreeNode[]
+  depth: number
+}
+
+/**
+ * Builds a hierarchical tree structure from a flat list of pages.
+ */
+export function buildPageTree(pages: WorkspacePage[]): PageTreeNode[] {
+  const pageMap = new Map<string, WorkspacePage>()
+  const childrenMap = new Map<string, WorkspacePage[]>()
+
+  for (const page of pages) {
+    pageMap.set(page.id, page)
+  }
+
+  for (const page of pages) {
+    const parentId = page.parent_page_id
+    if (parentId && pageMap.has(parentId)) {
+      const existing = childrenMap.get(parentId) || []
+      existing.push(page)
+      childrenMap.set(parentId, existing)
+    }
+  }
+
+  function createNode(page: WorkspacePage, depth: number): PageTreeNode {
+    const childPages = childrenMap.get(page.id) || []
+    return {
+      page,
+      depth,
+      children: childPages.map((child) => createNode(child, depth + 1)),
+    }
+  }
+
+  const roots: PageTreeNode[] = []
+  for (const page of pages) {
+    if (!page.parent_page_id || !pageMap.has(page.parent_page_id)) {
+      roots.push(createNode(page, 0))
+    }
+  }
+
+  return roots
+}
+
+/**
+ * Finds all descendant page IDs of a given page ID.
+ */
+export function getDescendantIds(pageId: string, pages: WorkspacePage[]): Set<string> {
+  const descendants = new Set<string>()
+  const queue = [pageId]
+
+  while (queue.length > 0) {
+    const currentId = queue.shift()!
+    for (const p of pages) {
+      if (p.parent_page_id === currentId && !descendants.has(p.id)) {
+        descendants.add(p.id)
+        queue.push(p.id)
+      }
+    }
+  }
+
+  return descendants
+}
+
+// ==========================================================================
+// Phase 3: Personal Interface Builder Types & APIs
+// ==========================================================================
+
+export type WidgetType =
+  | 'recent_pages'
+  | 'pinned_pages'
+  | 'tasks'
+  | 'project_shortcuts'
+  | 'deadlines'
+
+export interface WidgetConfig {
+  id: string
+  type: WidgetType
+  title: string
+  enabled: boolean
+  settings?: {
+    limit?: number
+    mode?: string
+    showCompleted?: boolean
+    [key: string]: unknown
+  }
+}
+
+export interface SidebarSectionConfig {
+  id: string
+  label: string
+  visible: boolean
+  locked?: boolean
+}
+
+export interface DashboardLayout {
+  widgets: WidgetConfig[]
+}
+
+export interface SidebarPreferences {
+  sections: SidebarSectionConfig[]
+}
+
+export interface InterfaceSettings {
+  id?: string
+  workspace_id?: string
+  user_id?: string
+  dashboard_layout: DashboardLayout
+  sidebar_preferences: SidebarPreferences
+  custom_shortcuts?: Array<{ title: string; url: string; mode?: string }>
+  updated_at?: string
+}
+
+export interface WorkspaceTask {
+  id: string
+  page_id: string
+  content: string
+  properties: { checked?: boolean; [key: string]: unknown }
+  position: number
+  page_title: string
+  page_icon: string
+  page_mode: OrbytMode
+  updated_at: string
+}
+
+export interface WorkspaceDeadline {
+  id: string
+  workspace_id: string
+  title: string
+  due_date: string
+  mode: OrbytMode
+  status: 'pending' | 'completed'
+  created_at: string
+  updated_at: string
+}
+
+export async function fetchInterfaceSettings(token?: string): Promise<InterfaceSettings> {
+  const res = await fetch('/api/workspace/interface', {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok || !data.settings) {
+    throw new Error(data.error || 'Failed to fetch interface settings')
+  }
+  return data.settings
+}
+
+export async function saveInterfaceSettings(
+  settings: {
+    dashboard_layout?: DashboardLayout
+    sidebar_preferences?: SidebarPreferences
+    custom_shortcuts?: unknown[]
+  },
+  token?: string
+): Promise<InterfaceSettings> {
+  const res = await fetch('/api/workspace/interface', {
+    method: 'PUT',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify(settings),
+  })
+  const data = await res.json()
+  if (!data.ok || !data.settings) {
+    throw new Error(data.error || 'Failed to save interface settings')
+  }
+  return data.settings
+}
+
+export async function resetInterfaceSettings(token?: string): Promise<InterfaceSettings> {
+  const res = await fetch('/api/workspace/interface/reset', {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok || !data.settings) {
+    throw new Error(data.error || 'Failed to reset interface settings')
+  }
+  return data.settings
+}
+
+export async function togglePagePinned(
+  pageId: string,
+  pinned?: boolean,
+  token?: string
+): Promise<WorkspacePage> {
+  const res = await fetch(`/api/workspace/pages/${encodeURIComponent(pageId)}/pin`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify({ pinned }),
+  })
+  const data = await res.json()
+  if (!data.ok || !data.page) {
+    throw new Error(data.error || 'Failed to toggle page pinned status')
+  }
+  return data.page
+}
+
+export async function fetchWorkspaceTasks(token?: string): Promise<WorkspaceTask[]> {
+  const res = await fetch('/api/workspace/tasks', {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to fetch workspace tasks')
+  }
+  return data.tasks || []
+}
+
+export async function toggleWorkspaceTask(
+  taskId: string,
+  checked: boolean,
+  token?: string
+): Promise<void> {
+  const res = await fetch(`/api/workspace/tasks/${encodeURIComponent(taskId)}`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify({ checked }),
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to update task')
+  }
+}
+
+export async function fetchWorkspaceDeadlines(token?: string): Promise<WorkspaceDeadline[]> {
+  const res = await fetch('/api/workspace/deadlines', {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to fetch deadlines')
+  }
+  return data.deadlines || []
+}
+
+export async function createWorkspaceDeadline(
+  data: { title: string; due_date: string; mode?: OrbytMode },
+  token?: string
+): Promise<WorkspaceDeadline> {
+  const res = await fetch('/api/workspace/deadlines', {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify(data),
+  })
+  const dataRes = await res.json()
+  if (!dataRes.ok || !dataRes.deadline) {
+    throw new Error(dataRes.error || 'Failed to create deadline')
+  }
+  return dataRes.deadline
+}
+
+export async function updateWorkspaceDeadline(
+  id: string,
+  updates: { title?: string; due_date?: string; status?: string; mode?: OrbytMode },
+  token?: string
+): Promise<WorkspaceDeadline> {
+  const res = await fetch(`/api/workspace/deadlines/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify(updates),
+  })
+  const dataRes = await res.json()
+  if (!dataRes.ok || !dataRes.deadline) {
+    throw new Error(dataRes.error || 'Failed to update deadline')
+  }
+  return dataRes.deadline
+}
+
+export async function deleteWorkspaceDeadline(id: string, token?: string): Promise<void> {
+  const res = await fetch(`/api/workspace/deadlines/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const dataRes = await res.json()
+  if (!dataRes.ok) {
+    throw new Error(dataRes.error || 'Failed to delete deadline')
+  }
+}
+
+

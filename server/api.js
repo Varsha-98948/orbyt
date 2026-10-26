@@ -1,4 +1,41 @@
 import { neon } from '@neondatabase/serverless';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/**
+ * Robust fallback resolution for database connection URL.
+ * Ensures the API never fails if DATABASE_URL is present in process.env or .env.local
+ * @param {string} [providedUrl]
+ * @returns {string}
+ */
+export function getEffectiveDbUrl(providedUrl) {
+  if (providedUrl && typeof providedUrl === 'string' && providedUrl.trim()) {
+    return providedUrl.trim();
+  }
+  if (process.env.DATABASE_URL) {
+    return process.env.DATABASE_URL.trim();
+  }
+  try {
+    const cwd = process.cwd();
+    const candidatePaths = [
+      path.resolve(cwd, '.env.local'),
+      path.resolve(cwd, '.env'),
+      path.resolve(cwd, '..', '.env.local'),
+    ];
+    for (const f of candidatePaths) {
+      if (fs.existsSync(f)) {
+        const text = fs.readFileSync(f, 'utf-8');
+        const m = text.match(/DATABASE_URL="?([^"\n\r]+)"?/);
+        if (m && m[1]) {
+          return m[1].trim();
+        }
+      }
+    }
+  } catch {
+    // Ignore read errors
+  }
+  return '';
+}
 
 /**
  * Extracts session token from Authorization header or Cookie header.
@@ -125,6 +162,215 @@ function sendJson(res, statusCode, data) {
 }
 
 /**
+ * Validates and normalizes URL for resource links.
+ * @param {string} rawUrl
+ * @returns {string | null}
+ */
+function validateAndSanitizeUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  let trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (!/^https?:\/\//i.test(trimmed)) {
+    if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(trimmed)) {
+      trimmed = 'https://' + trimmed;
+    } else {
+      return null;
+    }
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export const DEFAULT_INTERFACE_SETTINGS = {
+  dashboard_layout: {
+    widgets: [
+      {
+        id: 'w-recent-pages',
+        type: 'recent_pages',
+        title: 'Recent Pages',
+        enabled: true,
+        settings: { limit: 6, mode: 'all' },
+      },
+      {
+        id: 'w-pinned-pages',
+        type: 'pinned_pages',
+        title: 'Pinned Pages',
+        enabled: true,
+        settings: { limit: 6 },
+      },
+      {
+        id: 'w-tasks',
+        type: 'tasks',
+        title: 'Active Workspace Tasks',
+        enabled: true,
+        settings: { showCompleted: true, limit: 6 },
+      },
+      {
+        id: 'w-shortcuts',
+        type: 'project_shortcuts',
+        title: 'Project Shortcuts',
+        enabled: true,
+        settings: { mode: 'all' },
+      },
+      {
+        id: 'w-deadlines',
+        type: 'deadlines',
+        title: 'Target Milestones',
+        enabled: true,
+        settings: {},
+      },
+    ],
+  },
+  sidebar_preferences: {
+    sections: [
+      { id: 'nav_home', label: 'Home', visible: true, locked: true },
+      { id: 'nav_pages', label: 'Pages Explorer', visible: true },
+      { id: 'pages_tree', label: 'Workspace Pages Tree', visible: true },
+      { id: 'quick_pinned', label: 'Pinned Shortcuts', visible: true },
+      { id: 'nav_automations', label: 'Automations', visible: true },
+      { id: 'nav_settings', label: 'Settings', visible: true },
+    ],
+  },
+  custom_shortcuts: [],
+};
+
+let schemaChecked = false;
+/**
+ * Idempotently ensures all Phase 1, Phase 2, and Phase 3 schema, columns, and indexes exist.
+ * @param {ReturnType<typeof neon>} sql
+ */
+async function ensureSchema(sql) {
+  if (schemaChecked) return;
+  try {
+    await sql.query(`
+      CREATE TABLE IF NOT EXISTS public.workspaces (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID NOT NULL UNIQUE REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        name TEXT NOT NULL DEFAULT 'Personal Workspace',
+        description TEXT DEFAULT 'Private workspace created on Orbyt',
+        settings JSONB DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+
+    await sql.query(`
+      CREATE TABLE IF NOT EXISTS public.workspace_pages (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
+        user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        title TEXT NOT NULL DEFAULT 'Welcome to Orbyt',
+        content TEXT DEFAULT '',
+        icon TEXT DEFAULT '📄',
+        mode TEXT NOT NULL DEFAULT 'Personal',
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+
+    await sql.query(`
+      ALTER TABLE public.workspace_pages 
+      ADD COLUMN IF NOT EXISTS parent_page_id UUID REFERENCES public.workspace_pages(id) ON DELETE CASCADE;
+    `);
+
+    await sql.query(`
+      ALTER TABLE public.workspace_pages 
+      ADD COLUMN IF NOT EXISTS pinned BOOLEAN DEFAULT FALSE;
+    `);
+
+    await sql.query(`
+      CREATE TABLE IF NOT EXISTS public.workspace_page_blocks (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        page_id UUID NOT NULL REFERENCES public.workspace_pages(id) ON DELETE CASCADE,
+        user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        type TEXT NOT NULL DEFAULT 'paragraph',
+        content TEXT NOT NULL DEFAULT '',
+        properties JSONB NOT NULL DEFAULT '{}'::jsonb,
+        position INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+
+    await sql.query(`
+      CREATE TABLE IF NOT EXISTS public.workspace_page_links (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        page_id UUID NOT NULL REFERENCES public.workspace_pages(id) ON DELETE CASCADE,
+        user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        url TEXT NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+
+    // Phase 3: Interface Builder layout & sidebar preferences
+    await sql.query(`
+      CREATE TABLE IF NOT EXISTS public.workspace_interface_settings (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
+        user_id UUID NOT NULL UNIQUE REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        dashboard_layout JSONB NOT NULL DEFAULT '{"widgets": []}'::jsonb,
+        sidebar_preferences JSONB NOT NULL DEFAULT '{"sections": []}'::jsonb,
+        custom_shortcuts JSONB NOT NULL DEFAULT '[]'::jsonb,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+
+    // Phase 3: Deadlines & Milestones tracking
+    await sql.query(`
+      CREATE TABLE IF NOT EXISTS public.workspace_deadlines (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
+        user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        due_date DATE NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'Personal',
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspaces_user_id ON public.workspaces(user_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_user_id ON public.workspace_pages(user_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_workspace_id ON public.workspace_pages(workspace_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_parent_page_id ON public.workspace_pages(parent_page_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_pinned ON public.workspace_pages(pinned);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_blocks_page_pos ON public.workspace_page_blocks(page_id, position);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_blocks_user_id ON public.workspace_page_blocks(user_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_links_page_pos ON public.workspace_page_links(page_id, position);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_links_user_id ON public.workspace_page_links(user_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_interface_user_id ON public.workspace_interface_settings(user_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_deadlines_user_id ON public.workspace_deadlines(user_id);`);
+
+    // Safely migrate existing legacy pages with non-empty content to have an initial paragraph block
+    await sql.query(`
+      INSERT INTO public.workspace_page_blocks (page_id, user_id, type, content, position)
+      SELECT p.id, p.user_id, 'paragraph', p.content, 0
+      FROM public.workspace_pages p
+      WHERE p.content IS NOT NULL AND p.content != ''
+        AND NOT EXISTS (
+          SELECT 1 FROM public.workspace_page_blocks b WHERE b.page_id = p.id
+        );
+    `);
+
+    schemaChecked = true;
+  } catch (err) {
+    console.error('ensureSchema execution error:', err);
+  }
+}
+
+/**
  * Main API request dispatcher.
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
@@ -140,7 +386,7 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
     return false;
   }
 
-  // Sanitized Health check (No internal credentials, user secrets, or engine banners leaked)
+  // Sanitized Health check
   if (pathname === '/api/health' && req.method === 'GET') {
     sendJson(res, 200, {
       ok: true,
@@ -152,12 +398,14 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
     return true;
   }
 
-  if (!dbUrl) {
+  // Robust database resolution: handles direct argument, process.env, or .env.local
+  const resolvedDbUrl = getEffectiveDbUrl(dbUrl);
+  if (!resolvedDbUrl) {
     sendJson(res, 500, { ok: false, error: 'Database service configuration missing' });
     return true;
   }
 
-  const sql = neon(dbUrl);
+  const sql = neon(resolvedDbUrl);
 
   // Authenticate user for all protected workspace routes
   const user = await authenticateRequest(sql, req);
@@ -169,8 +417,13 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
     return true;
   }
 
+  // Ensure DB schema is in place
+  await ensureSchema(sql);
+
   try {
+    // ----------------------------------------------------
     // GET /api/workspace: Fetch or auto-initialize private user workspace
+    // ----------------------------------------------------
     if (pathname === '/api/workspace' && req.method === 'GET') {
       let workspaceRows = await sql.query(
         `SELECT id, user_id, name, description, settings, created_at, updated_at
@@ -183,47 +436,101 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       // Auto-initialize workspace on first access
       if (!workspaceRows || workspaceRows.length === 0) {
         workspaceRows = await sql.query(
-          `INSERT INTO public.workspaces (user_id, name, description)
-           VALUES ($1, $2, 'Private workspace created on Orbyt')
+          `INSERT INTO public.workspaces (user_id, name, description, settings)
+           VALUES ($1, $2, 'Private workspace created on Orbyt', $3)
            RETURNING id, user_id, name, description, settings, created_at, updated_at;`,
-          [user.id, `${user.name}'s Workspace`]
+          [user.id, `${user.name}'s Workspace`, JSON.stringify(DEFAULT_INTERFACE_SETTINGS)]
         );
 
-        // Seed default starter pages for each mode
         const wsId = workspaceRows[0].id;
+
+        // Auto-initialize interface settings for new user
+        await sql.query(
+          `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts)
+           VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (user_id) DO NOTHING;`,
+          [
+            wsId,
+            user.id,
+            JSON.stringify(DEFAULT_INTERFACE_SETTINGS.dashboard_layout),
+            JSON.stringify(DEFAULT_INTERFACE_SETTINGS.sidebar_preferences),
+            JSON.stringify(DEFAULT_INTERFACE_SETTINGS.custom_shortcuts),
+          ]
+        );
+
         const starterPages = [
           {
             title: 'Welcome to Orbyt',
             content: 'Welcome to your private Orbyt workspace. Orbyt helps you manage pages, notes, and workflows across Study, Build, Focus, and Personal modes.',
             icon: '🪐',
             mode: 'Personal',
+            pinned: true,
+            blocks: [
+              { type: 'heading', content: 'Welcome to Orbyt', properties: { level: 1 } },
+              { type: 'paragraph', content: 'Orbyt is your private content engine designed for deep work, structured systems, and personalized interface building.' },
+              { type: 'checklist', content: 'Explore personal dashboard widget builder', properties: { checked: true } },
+              { type: 'checklist', content: 'Customize sidebar visibility and section order', properties: { checked: false } },
+              { type: 'checklist', content: 'Use the block editor to create headings, checklists, and code', properties: { checked: false } },
+              { type: 'checklist', content: 'Pin essential pages to your sidebar and dashboard', properties: { checked: false } },
+            ],
           },
           {
             title: 'Project Roadmap & Ideas',
             content: 'Define architecture, systems design, and technical milestones here.',
             icon: '🛠️',
             mode: 'Build',
+            pinned: true,
+            blocks: [
+              { type: 'heading', content: 'System Architecture & Goals', properties: { level: 1 } },
+              { type: 'paragraph', content: 'Define technical milestones, schemas, and subsystem boundaries.' },
+              { type: 'checklist', content: 'Finalize personal interface builder schemas', properties: { checked: true } },
+              { type: 'checklist', content: 'Configure widget registry with clean isolation', properties: { checked: false } },
+              { type: 'code', content: '// Core engine configuration\nexport const config = {\n  persist: true,\n  autosave: true,\n  interfaceBuilder: true,\n};', properties: { language: 'typescript' } },
+            ],
           },
           {
             title: 'Deep Work Session Notes',
             content: 'Use this page for distraction-free execution and focus milestones.',
             icon: '🎯',
             mode: 'Focus',
+            pinned: false,
+            blocks: [
+              { type: 'heading', content: 'Focus Milestones', properties: { level: 1 } },
+              { type: 'paragraph', content: 'Use this page for distraction-free execution.' },
+              { type: 'checklist', content: 'Clear browser tabs and silence notifications', properties: { checked: true } },
+              { type: 'checklist', content: 'Timebox 90-minute sprint block', properties: { checked: false } },
+            ],
           },
           {
             title: 'Knowledge Base & Research',
             content: 'Capture literature notes, study materials, and technical references.',
             icon: '📚',
             mode: 'Study',
+            pinned: false,
+            blocks: [
+              { type: 'heading', content: 'Research Repository', properties: { level: 1 } },
+              { type: 'paragraph', content: 'Capture literature notes, study materials, and technical references.' },
+            ],
           },
         ];
 
         for (const p of starterPages) {
-          await sql.query(
-            `INSERT INTO public.workspace_pages (workspace_id, user_id, title, content, icon, mode)
-             VALUES ($1, $2, $3, $4, $5, $6);`,
-            [wsId, user.id, p.title, p.content, p.icon, p.mode]
+          const insertedPage = await sql.query(
+            `INSERT INTO public.workspace_pages (workspace_id, user_id, title, content, icon, mode, pinned)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             RETURNING id;`,
+            [wsId, user.id, p.title, p.content, p.icon, p.mode, p.pinned]
           );
+
+          const pageId = insertedPage[0].id;
+          for (let i = 0; i < p.blocks.length; i++) {
+            const b = p.blocks[i];
+            await sql.query(
+              `INSERT INTO public.workspace_page_blocks (page_id, user_id, type, content, properties, position)
+               VALUES ($1, $2, $3, $4, $5, $6);`,
+              [pageId, user.id, b.type, b.content, JSON.stringify(b.properties || {}), i]
+            );
+          }
         }
       }
 
@@ -235,7 +542,9 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       return true;
     }
 
+    // ----------------------------------------------------
     // PATCH /api/workspace: Update workspace settings
+    // ----------------------------------------------------
     if (pathname === '/api/workspace' && req.method === 'PATCH') {
       const bodyStr = await readBody(req);
       const { name, description, settings } = JSON.parse(bodyStr || '{}');
@@ -255,13 +564,153 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       return true;
     }
 
-    // GET /api/workspace/pages: Fetch user's pages
+    // ----------------------------------------------------
+    // GET /api/workspace/interface: Fetch user's interface builder settings
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/interface' && req.method === 'GET') {
+      let rows = await sql.query(
+        `SELECT id, workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at
+         FROM public.workspace_interface_settings
+         WHERE user_id = $1
+         LIMIT 1;`,
+        [user.id]
+      );
+
+      if (!rows || rows.length === 0) {
+        // Auto-seed default interface settings for this user
+        const wsRows = await sql.query(`SELECT id FROM public.workspaces WHERE user_id = $1 LIMIT 1;`, [user.id]);
+        const wsId = wsRows && wsRows.length > 0 ? wsRows[0].id : null;
+
+        if (wsId) {
+          rows = await sql.query(
+            `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (user_id) DO UPDATE
+             SET updated_at = NOW()
+             RETURNING id, workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at;`,
+            [
+              wsId,
+              user.id,
+              JSON.stringify(DEFAULT_INTERFACE_SETTINGS.dashboard_layout),
+              JSON.stringify(DEFAULT_INTERFACE_SETTINGS.sidebar_preferences),
+              JSON.stringify(DEFAULT_INTERFACE_SETTINGS.custom_shortcuts),
+            ]
+          );
+        }
+      }
+
+      const settings = rows && rows.length > 0 ? rows[0] : {
+        dashboard_layout: DEFAULT_INTERFACE_SETTINGS.dashboard_layout,
+        sidebar_preferences: DEFAULT_INTERFACE_SETTINGS.sidebar_preferences,
+        custom_shortcuts: DEFAULT_INTERFACE_SETTINGS.custom_shortcuts,
+      };
+
+      sendJson(res, 200, { ok: true, settings });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // PUT /api/workspace/interface: Save user's interface builder settings
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/interface' && req.method === 'PUT') {
+      const bodyStr = await readBody(req);
+      const { dashboard_layout, sidebar_preferences, custom_shortcuts } = JSON.parse(bodyStr || '{}');
+
+      const wsRows = await sql.query(`SELECT id FROM public.workspaces WHERE user_id = $1 LIMIT 1;`, [user.id]);
+      if (!wsRows || wsRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'User workspace not found' });
+        return true;
+      }
+      const wsId = wsRows[0].id;
+
+      const safeDashboard = dashboard_layout && typeof dashboard_layout === 'object'
+        ? dashboard_layout
+        : DEFAULT_INTERFACE_SETTINGS.dashboard_layout;
+      const safeSidebar = sidebar_preferences && typeof sidebar_preferences === 'object'
+        ? sidebar_preferences
+        : DEFAULT_INTERFACE_SETTINGS.sidebar_preferences;
+      const safeShortcuts = Array.isArray(custom_shortcuts) ? custom_shortcuts : [];
+
+      const updated = await sql.query(
+        `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at)
+         VALUES ($1, $2, $3, $4, $5, NOW())
+         ON CONFLICT (user_id) DO UPDATE
+         SET dashboard_layout = EXCLUDED.dashboard_layout,
+             sidebar_preferences = EXCLUDED.sidebar_preferences,
+             custom_shortcuts = EXCLUDED.custom_shortcuts,
+             updated_at = NOW()
+         RETURNING id, workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at;`,
+        [
+          wsId,
+          user.id,
+          JSON.stringify(safeDashboard),
+          JSON.stringify(safeSidebar),
+          JSON.stringify(safeShortcuts),
+        ]
+      );
+
+      // Also sync to workspace.settings
+      await sql.query(
+        `UPDATE public.workspaces
+         SET settings = jsonb_set(
+           jsonb_set(COALESCE(settings, '{}'::jsonb), '{dashboard}', $1::jsonb),
+           '{sidebar}', $2::jsonb
+         ),
+         updated_at = NOW()
+         WHERE user_id = $3;`,
+        [JSON.stringify(safeDashboard), JSON.stringify(safeSidebar), user.id]
+      );
+
+      sendJson(res, 200, {
+        ok: true,
+        settings: updated[0],
+        savedAt: new Date().toISOString(),
+      });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/interface/reset: Reset to default interface configuration
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/interface/reset' && req.method === 'POST') {
+      const wsRows = await sql.query(`SELECT id FROM public.workspaces WHERE user_id = $1 LIMIT 1;`, [user.id]);
+      if (!wsRows || wsRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'User workspace not found' });
+        return true;
+      }
+      const wsId = wsRows[0].id;
+
+      const resetRows = await sql.query(
+        `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at)
+         VALUES ($1, $2, $3, $4, $5, NOW())
+         ON CONFLICT (user_id) DO UPDATE
+         SET dashboard_layout = EXCLUDED.dashboard_layout,
+             sidebar_preferences = EXCLUDED.sidebar_preferences,
+             custom_shortcuts = EXCLUDED.custom_shortcuts,
+             updated_at = NOW()
+         RETURNING id, workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at;`,
+        [
+          wsId,
+          user.id,
+          JSON.stringify(DEFAULT_INTERFACE_SETTINGS.dashboard_layout),
+          JSON.stringify(DEFAULT_INTERFACE_SETTINGS.sidebar_preferences),
+          JSON.stringify(DEFAULT_INTERFACE_SETTINGS.custom_shortcuts),
+        ]
+      );
+
+      sendJson(res, 200, { ok: true, settings: resetRows[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/pages: Fetch user's hierarchical pages (including pinned flag)
+    // ----------------------------------------------------
     if (pathname === '/api/workspace/pages' && req.method === 'GET') {
       const params = new URLSearchParams(queryString || '');
       const modeFilter = params.get('mode');
 
       let query = `
-        SELECT id, workspace_id, title, content, icon, mode, created_at, updated_at
+        SELECT id, workspace_id, title, content, icon, mode, parent_page_id, COALESCE(pinned, FALSE) as pinned, created_at, updated_at
         FROM public.workspace_pages
         WHERE user_id = $1
       `;
@@ -272,30 +721,228 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
         queryParams.push(modeFilter);
       }
 
-      query += ` ORDER BY updated_at DESC;`;
+      query += ` ORDER BY created_at ASC;`;
 
       const pages = await sql.query(query, queryParams);
       sendJson(res, 200, { ok: true, pages });
       return true;
     }
 
-    // POST /api/workspace/pages: Create a new page
+    // ----------------------------------------------------
+    // PATCH /api/workspace/pages/:id/pin: Toggle or set pinned status
+    // ----------------------------------------------------
+    if (pathname.match(/^\/api\/workspace\/pages\/[^/]+\/pin$/) && req.method === 'PATCH') {
+      const id = pathname.split('/')[4];
+      const bodyStr = await readBody(req);
+      const { pinned } = JSON.parse(bodyStr || '{}');
+
+      const updated = await sql.query(
+        `UPDATE public.workspace_pages
+         SET pinned = CASE WHEN $1::boolean IS NOT NULL THEN $1::boolean ELSE NOT COALESCE(pinned, FALSE) END,
+             updated_at = NOW()
+         WHERE id = $2 AND user_id = $3
+         RETURNING id, workspace_id, title, content, icon, mode, parent_page_id, COALESCE(pinned, FALSE) as pinned, created_at, updated_at;`,
+        [pinned !== undefined ? !!pinned : null, id, user.id]
+      );
+
+      if (!updated || updated.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Page not found or access denied' });
+        return true;
+      }
+
+      sendJson(res, 200, { ok: true, page: updated[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/tasks: Fetch actionable checklist tasks across user pages
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/tasks' && req.method === 'GET') {
+      const tasks = await sql.query(
+        `SELECT b.id, b.page_id, b.content, b.properties, b.position, b.updated_at,
+                p.title as page_title, p.icon as page_icon, p.mode as page_mode
+         FROM public.workspace_page_blocks b
+         JOIN public.workspace_pages p ON b.page_id = p.id
+         WHERE b.user_id = $1 AND b.type = 'checklist'
+         ORDER BY (COALESCE(b.properties->>'checked', 'false'))::boolean ASC, b.updated_at DESC
+         LIMIT 50;`,
+        [user.id]
+      );
+
+      sendJson(res, 200, { ok: true, tasks });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // PATCH /api/workspace/tasks/:id: Toggle checklist item status
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/tasks/') && req.method === 'PATCH') {
+      const blockId = pathname.replace('/api/workspace/tasks/', '').trim();
+      const bodyStr = await readBody(req);
+      const { checked } = JSON.parse(bodyStr || '{}');
+
+      const updated = await sql.query(
+        `UPDATE public.workspace_page_blocks
+         SET properties = jsonb_set(COALESCE(properties, '{}'::jsonb), '{checked}', to_jsonb($1::boolean)),
+             updated_at = NOW()
+         WHERE id = $2 AND user_id = $3
+         RETURNING id, page_id, content, properties, updated_at;`,
+        [checked !== undefined ? !!checked : true, blockId, user.id]
+      );
+
+      if (!updated || updated.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Task not found or access denied' });
+        return true;
+      }
+
+      sendJson(res, 200, { ok: true, task: updated[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/deadlines: Fetch user's milestones & deadlines
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/deadlines' && req.method === 'GET') {
+      const deadlines = await sql.query(
+        `SELECT id, workspace_id, title, to_char(due_date, 'YYYY-MM-DD') as due_date, mode, status, created_at, updated_at
+         FROM public.workspace_deadlines
+         WHERE user_id = $1
+         ORDER BY due_date ASC, created_at ASC;`,
+        [user.id]
+      );
+
+      sendJson(res, 200, { ok: true, deadlines });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/deadlines: Create deadline
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/deadlines' && req.method === 'POST') {
+      const bodyStr = await readBody(req);
+      const { title, due_date, mode } = JSON.parse(bodyStr || '{}');
+
+      const trimmedTitle = (title || '').trim();
+      if (!trimmedTitle) {
+        sendJson(res, 400, { ok: false, error: 'Deadline title is required' });
+        return true;
+      }
+
+      const safeDueDate = due_date && /^\d{4}-\d{2}-\d{2}$/.test(due_date)
+        ? due_date
+        : new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
+      const safeMode = ['Study', 'Build', 'Focus', 'Personal'].includes(mode) ? mode : 'Personal';
+
+      const created = await sql.query(
+        `INSERT INTO public.workspace_deadlines (workspace_id, user_id, title, due_date, mode, status)
+         SELECT w.id, $1, $2, $3::date, $4, 'pending'
+         FROM public.workspaces w
+         WHERE w.user_id = $1
+         RETURNING id, workspace_id, title, to_char(due_date, 'YYYY-MM-DD') as due_date, mode, status, created_at, updated_at;`,
+        [user.id, trimmedTitle, safeDueDate, safeMode]
+      );
+
+      if (!created || created.length === 0) {
+        sendJson(res, 400, { ok: false, error: 'Workspace not found' });
+        return true;
+      }
+
+      sendJson(res, 201, { ok: true, deadline: created[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // PATCH /api/workspace/deadlines/:id: Update deadline
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/deadlines/') && req.method === 'PATCH') {
+      const id = pathname.replace('/api/workspace/deadlines/', '').trim();
+      const bodyStr = await readBody(req);
+      const { title, due_date, status, mode } = JSON.parse(bodyStr || '{}');
+
+      const updated = await sql.query(
+        `UPDATE public.workspace_deadlines
+         SET title = COALESCE($1, title),
+             due_date = CASE WHEN $2::text IS NOT NULL THEN $2::date ELSE due_date END,
+             status = COALESCE($3, status),
+             mode = COALESCE($4, mode),
+             updated_at = NOW()
+         WHERE id = $5 AND user_id = $6
+         RETURNING id, workspace_id, title, to_char(due_date, 'YYYY-MM-DD') as due_date, mode, status, created_at, updated_at;`,
+        [
+          title !== undefined ? title.trim() : null,
+          due_date !== undefined ? due_date : null,
+          status !== undefined ? status : null,
+          mode !== undefined ? mode : null,
+          id,
+          user.id,
+        ]
+      );
+
+      if (!updated || updated.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Deadline not found or access denied' });
+        return true;
+      }
+
+      sendJson(res, 200, { ok: true, deadline: updated[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // DELETE /api/workspace/deadlines/:id: Delete deadline
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/deadlines/') && req.method === 'DELETE') {
+      const id = pathname.replace('/api/workspace/deadlines/', '').trim();
+
+      const deleted = await sql.query(
+        `DELETE FROM public.workspace_deadlines
+         WHERE id = $1 AND user_id = $2
+         RETURNING id;`,
+        [id, user.id]
+      );
+
+      if (!deleted || deleted.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Deadline not found or access denied' });
+        return true;
+      }
+
+      sendJson(res, 200, { ok: true, deletedId: id });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/pages: Create a new page (with optional parent_page_id)
+    // ----------------------------------------------------
     if (pathname === '/api/workspace/pages' && req.method === 'POST') {
       const bodyStr = await readBody(req);
-      const { title, content, icon, mode } = JSON.parse(bodyStr || '{}');
+      const { title, content, icon, mode, parent_page_id, initialBlocks, pinned } = JSON.parse(bodyStr || '{}');
 
       const trimmedTitle = (title || '').trim() || 'Untitled Page';
       const safeIcon = (icon || '📄').slice(0, 4);
       const safeMode = ['Study', 'Build', 'Focus', 'Personal'].includes(mode) ? mode : 'Personal';
 
-      // Insert ensuring workspace belongs to user
+      let targetParentId = null;
+      if (parent_page_id) {
+        const parentCheck = await sql.query(
+          `SELECT id FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+          [parent_page_id, user.id]
+        );
+        if (!parentCheck || parentCheck.length === 0) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'Parent page does not exist or does not belong to your workspace.',
+          });
+          return true;
+        }
+        targetParentId = parent_page_id;
+      }
+
       const created = await sql.query(
-        `INSERT INTO public.workspace_pages (workspace_id, user_id, title, content, icon, mode)
-         SELECT w.id, $1, $2, $3, $4, $5
+        `INSERT INTO public.workspace_pages (workspace_id, user_id, title, content, icon, mode, parent_page_id, pinned)
+         SELECT w.id, $1, $2, $3, $4, $5, $6, $7
          FROM public.workspaces w
          WHERE w.user_id = $1
-         RETURNING id, workspace_id, title, content, icon, mode, created_at, updated_at;`,
-        [user.id, trimmedTitle, content || '', safeIcon, safeMode]
+         RETURNING id, workspace_id, title, content, icon, mode, parent_page_id, COALESCE(pinned, FALSE) as pinned, created_at, updated_at;`,
+        [user.id, trimmedTitle, content || '', safeIcon, safeMode, targetParentId, !!pinned]
       );
 
       if (!created || created.length === 0) {
@@ -303,11 +950,264 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
         return true;
       }
 
-      sendJson(res, 201, { ok: true, page: created[0] });
+      const newPage = created[0];
+
+      const blocksToInsert = Array.isArray(initialBlocks) && initialBlocks.length > 0
+        ? initialBlocks
+        : [{ type: 'paragraph', content: content || '', properties: {}, position: 0 }];
+
+      for (let i = 0; i < blocksToInsert.length; i++) {
+        const b = blocksToInsert[i];
+        await sql.query(
+          `INSERT INTO public.workspace_page_blocks (page_id, user_id, type, content, properties, position)
+           VALUES ($1, $2, $3, $4, $5, $6);`,
+          [newPage.id, user.id, b.type || 'paragraph', b.content || '', JSON.stringify(b.properties || {}), i]
+        );
+      }
+
+      sendJson(res, 201, { ok: true, page: newPage });
       return true;
     }
 
-    // DELETE /api/workspace/pages/:id: Delete page owned by authenticated user
+    // ----------------------------------------------------
+    // GET /api/workspace/pages/:id/blocks: Fetch blocks for a page
+    // ----------------------------------------------------
+    if (pathname.match(/^\/api\/workspace\/pages\/[^/]+\/blocks$/) && req.method === 'GET') {
+      const pageId = pathname.split('/')[4];
+
+      const pageCheck = await sql.query(
+        `SELECT id, content FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+        [pageId, user.id]
+      );
+      if (!pageCheck || pageCheck.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Page not found or access denied' });
+        return true;
+      }
+
+      const blocks = await sql.query(
+        `SELECT id, page_id, type, content, properties, position, created_at, updated_at
+         FROM public.workspace_page_blocks
+         WHERE page_id = $1 AND user_id = $2
+         ORDER BY position ASC, created_at ASC;`,
+        [pageId, user.id]
+      );
+
+      if (blocks.length === 0) {
+        const initialText = pageCheck[0].content || '';
+        const seeded = await sql.query(
+          `INSERT INTO public.workspace_page_blocks (page_id, user_id, type, content, properties, position)
+           VALUES ($1, $2, 'paragraph', $3, '{}'::jsonb, 0)
+           RETURNING id, page_id, type, content, properties, position, created_at, updated_at;`,
+          [pageId, user.id, initialText]
+        );
+        sendJson(res, 200, { ok: true, blocks: seeded });
+        return true;
+      }
+
+      sendJson(res, 200, { ok: true, blocks });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // PUT /api/workspace/pages/:id/blocks: Atomic Autosave of all page blocks
+    // ----------------------------------------------------
+    if (pathname.match(/^\/api\/workspace\/pages\/[^/]+\/blocks$/) && req.method === 'PUT') {
+      const pageId = pathname.split('/')[4];
+      const bodyStr = await readBody(req);
+      const { blocks } = JSON.parse(bodyStr || '{}');
+
+      if (!Array.isArray(blocks)) {
+        sendJson(res, 400, { ok: false, error: 'Blocks array is required' });
+        return true;
+      }
+
+      const pageCheck = await sql.query(
+        `SELECT id FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+        [pageId, user.id]
+      );
+      if (!pageCheck || pageCheck.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Page not found or access denied' });
+        return true;
+      }
+
+      await sql.query(
+        `DELETE FROM public.workspace_page_blocks WHERE page_id = $1 AND user_id = $2;`,
+        [pageId, user.id]
+      );
+
+      const insertedBlocks = [];
+      for (let i = 0; i < blocks.length; i++) {
+        const b = blocks[i];
+        const blockType = ['paragraph', 'heading', 'bulleted_list', 'numbered_list', 'checklist', 'code'].includes(b.type)
+          ? b.type
+          : 'paragraph';
+        const blockContent = typeof b.content === 'string' ? b.content : '';
+        const blockProps = typeof b.properties === 'object' && b.properties !== null ? b.properties : {};
+
+        const inserted = await sql.query(
+          `INSERT INTO public.workspace_page_blocks (page_id, user_id, type, content, properties, position)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING id, page_id, type, content, properties, position, created_at, updated_at;`,
+          [pageId, user.id, blockType, blockContent, JSON.stringify(blockProps), i]
+        );
+        insertedBlocks.push(inserted[0]);
+      }
+
+      const textSnippet = blocks
+        .map((b) => (b.content || '').trim())
+        .filter(Boolean)
+        .join(' ')
+        .slice(0, 1000);
+
+      await sql.query(
+        `UPDATE public.workspace_pages
+         SET content = $1, updated_at = NOW()
+         WHERE id = $2 AND user_id = $3;`,
+        [textSnippet, pageId, user.id]
+      );
+
+      sendJson(res, 200, {
+        ok: true,
+        blocks: insertedBlocks,
+        savedAt: new Date().toISOString(),
+      });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/pages/:id/links: Fetch resource links for a page
+    // ----------------------------------------------------
+    if (pathname.match(/^\/api\/workspace\/pages\/[^/]+\/links$/) && req.method === 'GET') {
+      const pageId = pathname.split('/')[4];
+
+      const pageCheck = await sql.query(
+        `SELECT id FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+        [pageId, user.id]
+      );
+      if (!pageCheck || pageCheck.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Page not found or access denied' });
+        return true;
+      }
+
+      const links = await sql.query(
+        `SELECT id, page_id, title, url, position, created_at, updated_at
+         FROM public.workspace_page_links
+         WHERE page_id = $1 AND user_id = $2
+         ORDER BY position ASC, created_at ASC;`,
+        [pageId, user.id]
+      );
+
+      sendJson(res, 200, { ok: true, links });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/pages/:id/links: Add resource link to a page
+    // ----------------------------------------------------
+    if (pathname.match(/^\/api\/workspace\/pages\/[^/]+\/links$/) && req.method === 'POST') {
+      const pageId = pathname.split('/')[4];
+      const bodyStr = await readBody(req);
+      const { title, url } = JSON.parse(bodyStr || '{}');
+
+      const trimmedTitle = (title || '').trim();
+      const sanitizedUrl = validateAndSanitizeUrl(url);
+
+      if (!trimmedTitle) {
+        sendJson(res, 400, { ok: false, error: 'Link title/label is required' });
+        return true;
+      }
+      if (!sanitizedUrl) {
+        sendJson(res, 400, { ok: false, error: 'A valid http:// or https:// URL is required' });
+        return true;
+      }
+
+      const pageCheck = await sql.query(
+        `SELECT id FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+        [pageId, user.id]
+      );
+      if (!pageCheck || pageCheck.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Page not found or access denied' });
+        return true;
+      }
+
+      const created = await sql.query(
+        `INSERT INTO public.workspace_page_links (page_id, user_id, title, url, position)
+         VALUES (
+           $1,
+           $2,
+           $3,
+           $4,
+           (SELECT COALESCE(MAX(position), -1) + 1 FROM public.workspace_page_links WHERE page_id = $1)
+         )
+         RETURNING id, page_id, title, url, position, created_at, updated_at;`,
+        [pageId, user.id, trimmedTitle, sanitizedUrl]
+      );
+
+      sendJson(res, 201, { ok: true, link: created[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // PATCH /api/workspace/links/:id: Edit resource link
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/links/') && req.method === 'PATCH') {
+      const linkId = pathname.replace('/api/workspace/links/', '').trim();
+      const bodyStr = await readBody(req);
+      const { title, url } = JSON.parse(bodyStr || '{}');
+
+      let sanitizedUrl = null;
+      if (url !== undefined) {
+        sanitizedUrl = validateAndSanitizeUrl(url);
+        if (!sanitizedUrl) {
+          sendJson(res, 400, { ok: false, error: 'A valid http:// or https:// URL is required' });
+          return true;
+        }
+      }
+
+      const updated = await sql.query(
+        `UPDATE public.workspace_page_links
+         SET title = COALESCE($1, title),
+             url = COALESCE($2, url),
+             updated_at = NOW()
+         WHERE id = $3 AND user_id = $4
+         RETURNING id, page_id, title, url, position, created_at, updated_at;`,
+        [title !== undefined ? title.trim() : null, sanitizedUrl, linkId, user.id]
+      );
+
+      if (!updated || updated.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Link not found or access denied' });
+        return true;
+      }
+
+      sendJson(res, 200, { ok: true, link: updated[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // DELETE /api/workspace/links/:id: Delete resource link
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/links/') && req.method === 'DELETE') {
+      const linkId = pathname.replace('/api/workspace/links/', '').trim();
+
+      const deleted = await sql.query(
+        `DELETE FROM public.workspace_page_links
+         WHERE id = $1 AND user_id = $2
+         RETURNING id;`,
+        [linkId, user.id]
+      );
+
+      if (!deleted || deleted.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Link not found or access denied' });
+        return true;
+      }
+
+      sendJson(res, 200, { ok: true, deletedId: linkId });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // DELETE /api/workspace/pages/:id: Delete page & cascade descendants safely
+    // ----------------------------------------------------
     if (pathname.startsWith('/api/workspace/pages/') && req.method === 'DELETE') {
       const id = pathname.replace('/api/workspace/pages/', '').trim();
       if (!id) {
@@ -331,11 +1231,71 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       return true;
     }
 
-    // PATCH /api/workspace/pages/:id: Update page
+    // ----------------------------------------------------
+    // PATCH /api/workspace/pages/:id: Update page (title, icon, mode, parent_page_id, pinned)
+    // ----------------------------------------------------
     if (pathname.startsWith('/api/workspace/pages/') && req.method === 'PATCH') {
       const id = pathname.replace('/api/workspace/pages/', '').trim();
       const bodyStr = await readBody(req);
-      const { title, content, icon, mode } = JSON.parse(bodyStr || '{}');
+      const { title, content, icon, mode, parent_page_id, pinned } = JSON.parse(bodyStr || '{}');
+
+      const existing = await sql.query(
+        `SELECT id, parent_page_id FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+        [id, user.id]
+      );
+      if (!existing || existing.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Page not found or access denied' });
+        return true;
+      }
+
+      let updateParent = false;
+      let targetParentId = null;
+
+      if (parent_page_id !== undefined) {
+        updateParent = true;
+        if (parent_page_id === null || parent_page_id === '') {
+          targetParentId = null;
+        } else {
+          if (parent_page_id === id) {
+            sendJson(res, 400, { ok: false, error: 'A page cannot be its own parent.' });
+            return true;
+          }
+
+          const parentCheck = await sql.query(
+            `SELECT id FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+            [parent_page_id, user.id]
+          );
+          if (!parentCheck || parentCheck.length === 0) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'Target parent page does not exist or does not belong to your workspace.',
+            });
+            return true;
+          }
+
+          const cycleCheck = await sql.query(
+            `WITH RECURSIVE descendants AS (
+               SELECT id FROM public.workspace_pages WHERE parent_page_id = $1 AND user_id = $2
+               UNION ALL
+               SELECT p.id FROM public.workspace_pages p
+               JOIN descendants d ON p.parent_page_id = d.id
+               WHERE p.user_id = $2
+             )
+             SELECT 1 FROM descendants WHERE id = $3 LIMIT 1;`,
+            [id, user.id, parent_page_id]
+          );
+
+          if (cycleCheck && cycleCheck.length > 0) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'Cannot set parent page: cyclic nesting detected (target is a descendant of this page).',
+            });
+            return true;
+          }
+
+          targetParentId = parent_page_id;
+        }
+      }
 
       const updated = await sql.query(
         `UPDATE public.workspace_pages
@@ -343,23 +1303,23 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
              content = COALESCE($2, content),
              icon = COALESCE($3, icon),
              mode = COALESCE($4, mode),
+             parent_page_id = CASE WHEN $5::boolean THEN $6::uuid ELSE parent_page_id END,
+             pinned = COALESCE($7, pinned),
              updated_at = NOW()
-         WHERE id = $5 AND user_id = $6
-         RETURNING id, workspace_id, title, content, icon, mode, created_at, updated_at;`,
+         WHERE id = $8 AND user_id = $9
+         RETURNING id, workspace_id, title, content, icon, mode, parent_page_id, COALESCE(pinned, FALSE) as pinned, created_at, updated_at;`,
         [
           title !== undefined ? title : null,
           content !== undefined ? content : null,
           icon !== undefined ? icon : null,
           mode !== undefined ? mode : null,
+          updateParent,
+          targetParentId,
+          pinned !== undefined ? !!pinned : null,
           id,
           user.id,
         ]
       );
-
-      if (!updated || updated.length === 0) {
-        sendJson(res, 404, { ok: false, error: 'Page not found or access denied' });
-        return true;
-      }
 
       sendJson(res, 200, { ok: true, page: updated[0] });
       return true;

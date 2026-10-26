@@ -1,9 +1,12 @@
 import { neon } from '@neondatabase/serverless';
 import fs from 'node:fs';
 
-const envContent = fs.readFileSync('.env.local', 'utf-8');
-const match = envContent.match(/DATABASE_URL="?([^"\n\r]+)"?/);
-const dbUrl = process.env.DATABASE_URL || (match ? match[1] : '');
+let dbUrl = process.env.DATABASE_URL || '';
+if (!dbUrl && fs.existsSync('.env.local')) {
+  const envContent = fs.readFileSync('.env.local', 'utf-8');
+  const match = envContent.match(/DATABASE_URL="?([^"\n\r]+)"?/);
+  if (match) dbUrl = match[1];
+}
 
 if (!dbUrl) {
   console.error('DATABASE_URL not found');
@@ -13,8 +16,9 @@ if (!dbUrl) {
 const sql = neon(dbUrl);
 
 async function init() {
-  console.log('Initializing Orbyt Postgres schema...');
+  console.log('Initializing Orbyt Postgres schema (Phase 1 & Phase 2 Content Engine)...');
 
+  // Workspaces table
   await sql.query(`
     CREATE TABLE IF NOT EXISTS public.workspaces (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -27,6 +31,7 @@ async function init() {
     );
   `);
 
+  // Workspace pages table
   await sql.query(`
     CREATE TABLE IF NOT EXISTS public.workspace_pages (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -41,11 +46,101 @@ async function init() {
     );
   `);
 
+  // Hierarchical parent_page_id column
+  await sql.query(`
+    ALTER TABLE public.workspace_pages 
+    ADD COLUMN IF NOT EXISTS parent_page_id UUID REFERENCES public.workspace_pages(id) ON DELETE CASCADE;
+  `);
+
+  // Block editor storage table
+  await sql.query(`
+    CREATE TABLE IF NOT EXISTS public.workspace_page_blocks (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      page_id UUID NOT NULL REFERENCES public.workspace_pages(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+      type TEXT NOT NULL DEFAULT 'paragraph',
+      content TEXT NOT NULL DEFAULT '',
+      properties JSONB NOT NULL DEFAULT '{}'::jsonb,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+
+  // Resource links table
+  await sql.query(`
+    CREATE TABLE IF NOT EXISTS public.workspace_page_links (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      page_id UUID NOT NULL REFERENCES public.workspace_pages(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      url TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+
+  // Phase 3: Page pinning column
+  await sql.query(`
+    ALTER TABLE public.workspace_pages 
+    ADD COLUMN IF NOT EXISTS pinned BOOLEAN DEFAULT FALSE;
+  `);
+
+  // Phase 3: Interface Settings table (Dashboard layouts, sidebar preferences)
+  await sql.query(`
+    CREATE TABLE IF NOT EXISTS public.workspace_interface_settings (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL UNIQUE REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+      dashboard_layout JSONB NOT NULL DEFAULT '{"widgets": []}'::jsonb,
+      sidebar_preferences JSONB NOT NULL DEFAULT '{"sections": []}'::jsonb,
+      custom_shortcuts JSONB NOT NULL DEFAULT '[]'::jsonb,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+
+  // Phase 3: Deadlines & Milestones table
+  await sql.query(`
+    CREATE TABLE IF NOT EXISTS public.workspace_deadlines (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      due_date DATE NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'Personal',
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+
+  // Indexes
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspaces_user_id ON public.workspaces(user_id);`);
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_user_id ON public.workspace_pages(user_id);`);
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_workspace_id ON public.workspace_pages(workspace_id);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_parent_page_id ON public.workspace_pages(parent_page_id);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_pinned ON public.workspace_pages(pinned);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_blocks_page_pos ON public.workspace_page_blocks(page_id, position);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_blocks_user_id ON public.workspace_page_blocks(user_id);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_links_page_pos ON public.workspace_page_links(page_id, position);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_links_user_id ON public.workspace_page_links(user_id);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_interface_user_id ON public.workspace_interface_settings(user_id);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_deadlines_user_id ON public.workspace_deadlines(user_id);`);
 
-  console.log('Schema created successfully!');
+  // Data migration: ensure existing pages with non-empty text content have an initial paragraph block
+  await sql.query(`
+    INSERT INTO public.workspace_page_blocks (page_id, user_id, type, content, position)
+    SELECT p.id, p.user_id, 'paragraph', p.content, 0
+    FROM public.workspace_pages p
+    WHERE p.content IS NOT NULL AND p.content != ''
+      AND NOT EXISTS (
+        SELECT 1 FROM public.workspace_page_blocks b WHERE b.page_id = p.id
+      );
+  `);
+
+  console.log('Schema created and migrated successfully for Phase 1, Phase 2 & Phase 3 (Personal Interface Builder)!');
 }
 
 init().catch((err) => {

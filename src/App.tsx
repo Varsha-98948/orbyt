@@ -1,15 +1,37 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { authClient } from './lib/auth'
 import { AuthScreen } from './components/AuthScreen'
+import { BlockEditor } from './components/BlockEditor'
+import { ResourceLinks } from './components/ResourceLinks'
+import { PageTreeView } from './components/PageTreeView'
+import { DashboardBuilder } from './components/widgets/DashboardBuilder'
+import { SidebarCustomizerModal } from './components/widgets/SidebarCustomizerModal'
 import {
   fetchUserWorkspace,
   fetchWorkspacePages,
   createWorkspacePage,
+  updateWorkspacePage,
   deleteWorkspacePage,
+  getDescendantIds,
+  fetchInterfaceSettings,
+  saveInterfaceSettings,
+  resetInterfaceSettings,
+  togglePagePinned,
+  fetchWorkspaceTasks,
+  toggleWorkspaceTask,
+  fetchWorkspaceDeadlines,
+  createWorkspaceDeadline,
+  updateWorkspaceDeadline,
+  deleteWorkspaceDeadline,
   type UserProfile,
   type Workspace,
   type WorkspacePage,
   type OrbytMode,
+  type InterfaceSettings,
+  type DashboardLayout,
+  type SidebarPreferences,
+  type WorkspaceTask,
+  type WorkspaceDeadline,
 } from './lib/api'
 import './App.css'
 
@@ -20,6 +42,17 @@ const MODES: { id: OrbytMode; label: string; icon: string; description: string; 
   { id: 'Study', label: 'Study', icon: '📚', description: 'Research, literature notes & knowledge base', color: '#3b82f6' },
   { id: 'Build', label: 'Build', icon: '🛠️', description: 'Systems architecture, design & project planning', color: '#00e599' },
   { id: 'Focus', label: 'Focus', icon: '🎯', description: 'Deep work sessions, milestones & priority execution', color: '#f59e0b' },
+]
+
+const AVAILABLE_ICONS = ['📄', '🪐', '🛠️', '🎯', '📚', '💡', '⚡', '📝', '🚀', '🧪', '🔖', '🗂️']
+
+const DEFAULT_SIDEBAR_SECTIONS = [
+  { id: 'nav_home', label: 'Home', visible: true, locked: true },
+  { id: 'nav_pages', label: 'Pages Explorer', visible: true },
+  { id: 'quick_pinned', label: 'Pinned Shortcuts', visible: true },
+  { id: 'pages_tree', label: 'Workspace Pages Tree', visible: true },
+  { id: 'nav_automations', label: 'Automations', visible: true },
+  { id: 'nav_settings', label: 'Settings', visible: true },
 ]
 
 export default function App() {
@@ -34,12 +67,27 @@ export default function App() {
   const [pages, setPages] = useState<WorkspacePage[]>([])
   const [loadingPages, setLoadingPages] = useState(false)
   const [selectedPage, setSelectedPage] = useState<WorkspacePage | null>(null)
+  const [expandedPageIds, setExpandedPageIds] = useState<Set<string>>(new Set())
+
+  // Phase 3: Interface builder state
+  const [interfaceSettings, setInterfaceSettings] = useState<InterfaceSettings | null>(null)
+  const [layoutSaveStatus, setLayoutSaveStatus] = useState<'saved' | 'saving' | 'error' | 'idle'>('idle')
+  const [tasks, setTasks] = useState<WorkspaceTask[]>([])
+  const [deadlines, setDeadlines] = useState<WorkspaceDeadline[]>([])
+  const [showSidebarCustomizer, setShowSidebarCustomizer] = useState(false)
+  const layoutSaveDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Create page modal state
   const [newPageTitle, setNewPageTitle] = useState('')
-  const [newPageContent, setNewPageContent] = useState('')
+  const [newPageParentId, setNewPageParentId] = useState<string | null>(null)
   const [showNewPageModal, setShowNewPageModal] = useState(false)
   const [creatingPage, setCreatingPage] = useState(false)
   const [pageError, setPageError] = useState<string | null>(null)
   const [signingOut, setSigningOut] = useState(false)
+
+  // Page title inline editing state
+  const [pageTitleDraft, setPageTitleDraft] = useState('')
+  const titleDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Initialize and verify session on load
   const loadSession = useCallback(async (tokenOverride?: string) => {
@@ -59,15 +107,38 @@ export default function App() {
           name: sessionRes.data.user.name || sessionRes.data.user.email.split('@')[0],
         })
 
-        // Fetch or auto-initialize workspace
+        // Fetch workspace
         const wsRes = await fetchUserWorkspace(token)
         if (wsRes.ok && wsRes.workspace) {
           setWorkspace(wsRes.workspace)
+        }
+
+        // Fetch interface settings, tasks, and deadlines
+        try {
+          const ifSettings = await fetchInterfaceSettings(token)
+          setInterfaceSettings(ifSettings)
+        } catch (e) {
+          console.warn('Interface settings load fallback:', e)
+        }
+
+        try {
+          const loadedTasks = await fetchWorkspaceTasks(token)
+          setTasks(loadedTasks)
+        } catch (e) {
+          console.warn('Tasks load fallback:', e)
+        }
+
+        try {
+          const loadedDeadlines = await fetchWorkspaceDeadlines(token)
+          setDeadlines(loadedDeadlines)
+        } catch (e) {
+          console.warn('Deadlines load fallback:', e)
         }
       } else {
         setUser(null)
         setWorkspace(null)
         setSessionToken(null)
+        setInterfaceSettings(null)
       }
     } catch (err) {
       console.error('Session load error:', err)
@@ -81,13 +152,20 @@ export default function App() {
     loadSession()
   }, [loadSession])
 
-  // Load pages when workspace or active mode changes
+  // Load pages
   const loadPages = useCallback(async () => {
     if (!user) return
     setLoadingPages(true)
     try {
       const data = await fetchWorkspacePages(undefined, sessionToken || undefined)
       setPages(data)
+      const parentIds = new Set<string>()
+      for (const p of data) {
+        if (p.parent_page_id) {
+          parentIds.add(p.parent_page_id)
+        }
+      }
+      setExpandedPageIds(parentIds)
     } catch (err) {
       console.error('Failed to load pages:', err)
     } finally {
@@ -101,6 +179,13 @@ export default function App() {
     }
   }, [user, loadPages])
 
+  // Sync title draft when selected page changes
+  useEffect(() => {
+    if (selectedPage) {
+      setPageTitleDraft(selectedPage.title)
+    }
+  }, [selectedPage])
+
   const handleSignOut = async () => {
     setSigningOut(true)
     try {
@@ -110,6 +195,9 @@ export default function App() {
       setSessionToken(null)
       setPages([])
       setSelectedPage(null)
+      setInterfaceSettings(null)
+      setTasks([])
+      setDeadlines([])
     } catch (err) {
       console.error('Sign out error:', err)
     } finally {
@@ -117,6 +205,30 @@ export default function App() {
     }
   }
 
+  // Toggle tree node expansion
+  const toggleExpand = (pageId: string) => {
+    setExpandedPageIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(pageId)) {
+        next.delete(pageId)
+      } else {
+        next.add(pageId)
+      }
+      return next
+    })
+  }
+
+  // Open modal for sub-page
+  const handleOpenAddSubPage = (parentPage: WorkspacePage, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation()
+    setNewPageParentId(parentPage.id)
+    setActiveMode(parentPage.mode)
+    setNewPageTitle('')
+    setPageError(null)
+    setShowNewPageModal(true)
+  }
+
+  // Create page
   const handleCreatePage = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newPageTitle.trim() || creatingPage) return
@@ -131,15 +243,18 @@ export default function App() {
       const newPage = await createWorkspacePage(
         {
           title: newPageTitle.trim(),
-          content: newPageContent.trim(),
           icon,
           mode: activeMode,
+          parent_page_id: newPageParentId,
         },
         sessionToken || undefined
       )
-      setPages((prev) => [newPage, ...prev])
+      setPages((prev) => [...prev, newPage])
+      if (newPageParentId) {
+        setExpandedPageIds((prev) => new Set(prev).add(newPageParentId))
+      }
       setNewPageTitle('')
-      setNewPageContent('')
+      setNewPageParentId(null)
       setShowNewPageModal(false)
       setSelectedPage(newPage)
     } catch (err: unknown) {
@@ -149,18 +264,294 @@ export default function App() {
     }
   }
 
+  // Safe recursive deletion of page and descendants
   const handleDeletePage = async (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation()
+    const targetPage = pages.find((p) => p.id === id)
+    const promptMsg = targetPage
+      ? `Delete "${targetPage.title}" and any nested child pages? This cannot be undone.`
+      : 'Delete this page?'
+
+    if (!window.confirm(promptMsg)) {
+      return
+    }
+
     try {
       await deleteWorkspacePage(id, sessionToken || undefined)
-      setPages((prev) => prev.filter((p) => p.id !== id))
-      if (selectedPage?.id === id) {
+
+      const descendantIds = getDescendantIds(id, pages)
+      const allDeletedIds = new Set([id, ...descendantIds])
+
+      setPages((prev) => prev.filter((p) => !allDeletedIds.has(p.id)))
+
+      if (selectedPage && allDeletedIds.has(selectedPage.id)) {
         setSelectedPage(null)
       }
     } catch (err) {
       console.error('Failed to delete page:', err)
     }
   }
+
+  // Rename page (autosaved on change)
+  const handlePageTitleChange = (newTitle: string) => {
+    setPageTitleDraft(newTitle)
+    if (!selectedPage) return
+
+    const updatedPage = { ...selectedPage, title: newTitle }
+    setSelectedPage(updatedPage)
+    setPages((prev) => prev.map((p) => (p.id === selectedPage.id ? { ...p, title: newTitle } : p)))
+
+    if (titleDebounceRef.current) clearTimeout(titleDebounceRef.current)
+    titleDebounceRef.current = setTimeout(async () => {
+      try {
+        await updateWorkspacePage(
+          selectedPage.id,
+          { title: newTitle.trim() || 'Untitled Page' },
+          sessionToken || undefined
+        )
+      } catch (err) {
+        console.error('Failed to sync page title:', err)
+      }
+    }, 600)
+  }
+
+  // Change page parent (with cycle prevention)
+  const handlePageParentChange = async (targetParentId: string | null) => {
+    if (!selectedPage) return
+    if (targetParentId === selectedPage.id) return
+
+    try {
+      const updated = await updateWorkspacePage(
+        selectedPage.id,
+        { parent_page_id: targetParentId },
+        sessionToken || undefined
+      )
+      setSelectedPage(updated)
+      setPages((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+      if (targetParentId) {
+        setExpandedPageIds((prev) => new Set(prev).add(targetParentId))
+      }
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to update parent page')
+    }
+  }
+
+  // Change page icon
+  const handlePageIconChange = async (icon: string) => {
+    if (!selectedPage) return
+    try {
+      const updated = await updateWorkspacePage(
+        selectedPage.id,
+        { icon },
+        sessionToken || undefined
+      )
+      setSelectedPage(updated)
+      setPages((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+    } catch (err: unknown) {
+      console.error('Failed to update page icon:', err)
+    }
+  }
+
+  // Change page mode
+  const handlePageModeChange = async (mode: OrbytMode) => {
+    if (!selectedPage) return
+    try {
+      const updated = await updateWorkspacePage(
+        selectedPage.id,
+        { mode },
+        sessionToken || undefined
+      )
+      setSelectedPage(updated)
+      setPages((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+    } catch (err: unknown) {
+      console.error('Failed to update page mode:', err)
+    }
+  }
+
+  // Phase 3: Toggle page pin status
+  const handleTogglePin = async (pageId: string, currentPinned?: boolean) => {
+    try {
+      const updated = await togglePagePinned(pageId, !currentPinned, sessionToken || undefined)
+      setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, pinned: updated.pinned } : p)))
+      if (selectedPage?.id === pageId) {
+        setSelectedPage((prev) => (prev ? { ...prev, pinned: updated.pinned } : prev))
+      }
+    } catch (err) {
+      console.error('Failed to toggle pinned status:', err)
+    }
+  }
+
+  // Phase 3: Dashboard Layout Customization & Persistence
+  const handleUpdateDashboardLayout = (newLayout: DashboardLayout) => {
+    if (!interfaceSettings) return
+    const updatedSettings: InterfaceSettings = {
+      ...interfaceSettings,
+      dashboard_layout: newLayout,
+    }
+    setInterfaceSettings(updatedSettings)
+    setLayoutSaveStatus('saving')
+
+    if (layoutSaveDebounceRef.current) clearTimeout(layoutSaveDebounceRef.current)
+    layoutSaveDebounceRef.current = setTimeout(async () => {
+      try {
+        await saveInterfaceSettings(
+          { dashboard_layout: newLayout },
+          sessionToken || undefined
+        )
+        setLayoutSaveStatus('saved')
+      } catch (err) {
+        console.error('Failed to save dashboard layout:', err)
+        setLayoutSaveStatus('error')
+      }
+    }, 700)
+  }
+
+  // Phase 3: Reset Dashboard Layout
+  const handleResetDashboardLayout = async () => {
+    try {
+      setLayoutSaveStatus('saving')
+      const reset = await resetInterfaceSettings(sessionToken || undefined)
+      setInterfaceSettings(reset)
+      setLayoutSaveStatus('saved')
+    } catch (err) {
+      console.error('Failed to reset dashboard layout:', err)
+      setLayoutSaveStatus('error')
+    }
+  }
+
+  // Phase 3: Sidebar Preferences Customization & Persistence
+  const handleUpdateSidebarPreferences = (newPrefs: SidebarPreferences) => {
+    if (!interfaceSettings) return
+    const updatedSettings: InterfaceSettings = {
+      ...interfaceSettings,
+      sidebar_preferences: newPrefs,
+    }
+    setInterfaceSettings(updatedSettings)
+
+    saveInterfaceSettings(
+      { sidebar_preferences: newPrefs },
+      sessionToken || undefined
+    ).catch((err) => console.error('Failed to save sidebar preferences:', err))
+  }
+
+  // Phase 3: Reset Sidebar Preferences
+  const handleResetSidebarPreferences = async () => {
+    if (!interfaceSettings) return
+    const defaultPrefs: SidebarPreferences = {
+      sections: DEFAULT_SIDEBAR_SECTIONS,
+    }
+    handleUpdateSidebarPreferences(defaultPrefs)
+  }
+
+  // Phase 3: Tasks Checkbox Toggle
+  const handleToggleTask = async (taskId: string, currentChecked: boolean) => {
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? { ...t, properties: { ...t.properties, checked: !currentChecked } }
+          : t
+      )
+    )
+    try {
+      await toggleWorkspaceTask(taskId, !currentChecked, sessionToken || undefined)
+    } catch (err) {
+      console.error('Failed to update task:', err)
+      // Rollback on failure
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === taskId
+            ? { ...t, properties: { ...t.properties, checked: currentChecked } }
+            : t
+        )
+      )
+    }
+  }
+
+  // Phase 3: Deadlines Handlers
+  const handleAddDeadline = async (title: string, dueDate: string, mode: OrbytMode) => {
+    try {
+      const created = await createWorkspaceDeadline(
+        { title, due_date: dueDate, mode },
+        sessionToken || undefined
+      )
+      setDeadlines((prev) => [created, ...prev])
+    } catch (err) {
+      console.error('Failed to create deadline:', err)
+    }
+  }
+
+  const handleToggleDeadline = async (deadlineId: string, currentStatus: string) => {
+    const nextStatus = currentStatus === 'completed' ? 'pending' : 'completed'
+    setDeadlines((prev) =>
+      prev.map((d) => (d.id === deadlineId ? { ...d, status: nextStatus } : d))
+    )
+    try {
+      await updateWorkspaceDeadline(
+        deadlineId,
+        { status: nextStatus },
+        sessionToken || undefined
+      )
+    } catch (err) {
+      console.error('Failed to update deadline:', err)
+    }
+  }
+
+  const handleDeleteDeadline = async (deadlineId: string) => {
+    try {
+      await deleteWorkspaceDeadline(deadlineId, sessionToken || undefined)
+      setDeadlines((prev) => prev.filter((d) => d.id !== deadlineId))
+    } catch (err) {
+      console.error('Failed to delete deadline:', err)
+    }
+  }
+
+  // Calculate breadcrumbs for currently selected page
+  const breadcrumbTrail = useMemo(() => {
+    if (!selectedPage) return []
+    const trail: WorkspacePage[] = [selectedPage]
+    let current = selectedPage
+    const visited = new Set<string>([selectedPage.id])
+
+    while (current.parent_page_id) {
+      const parent = pages.find((p) => p.id === current.parent_page_id)
+      if (parent && !visited.has(parent.id)) {
+        trail.unshift(parent)
+        visited.add(parent.id)
+        current = parent
+      } else {
+        break
+      }
+    }
+    return trail
+  }, [selectedPage, pages])
+
+  // Candidate parent pages for moving/nesting
+  const candidateParents = useMemo(() => {
+    if (!selectedPage) return pages
+    const disallowed = new Set([selectedPage.id, ...getDescendantIds(selectedPage.id, pages)])
+    return pages.filter((p) => !disallowed.has(p.id))
+  }, [selectedPage, pages])
+
+  // Mode filtered pages
+  const modeFilteredPages = useMemo(() => {
+    return pages.filter((p) => p.mode === activeMode)
+  }, [pages, activeMode])
+
+  // Pinned pages list
+  const pinnedPages = useMemo(() => {
+    return pages.filter((p) => p.pinned)
+  }, [pages])
+
+  const currentModeInfo = MODES.find((m) => m.id === activeMode) || MODES[0]
+
+  // Resolved sidebar sections based on user preferences
+  const sidebarSections = useMemo(() => {
+    const configured = interfaceSettings?.sidebar_preferences?.sections
+    if (configured && configured.length > 0) {
+      return configured
+    }
+    return DEFAULT_SIDEBAR_SECTIONS
+  }, [interfaceSettings])
 
   if (sessionLoading) {
     return (
@@ -173,7 +564,6 @@ export default function App() {
     )
   }
 
-  // If unauthenticated, show the real Auth Screen
   if (!user) {
     return (
       <AuthScreen
@@ -183,9 +573,6 @@ export default function App() {
       />
     )
   }
-
-  const filteredPages = pages.filter((p) => p.mode === activeMode)
-  const currentModeInfo = MODES.find((m) => m.id === activeMode)!
 
   return (
     <div className="orbyt-shell">
@@ -197,7 +584,7 @@ export default function App() {
               <span className="mini-planet" />
             </div>
             <span className="brand-name">Orbyt</span>
-            <span className="phase-pill">Phase 1</span>
+            <span className="phase-pill">Phase 3: Interface Builder</span>
           </div>
 
           <div className="workspace-badge" title="Persistent user workspace in Neon Postgres">
@@ -229,7 +616,10 @@ export default function App() {
           <button
             type="button"
             className="quick-add-btn"
-            onClick={() => setShowNewPageModal(true)}
+            onClick={() => {
+              setNewPageParentId(null)
+              setShowNewPageModal(true)
+            }}
           >
             + New Page
           </button>
@@ -241,58 +631,161 @@ export default function App() {
 
       {/* Main Body */}
       <div className="orbyt-body">
-        {/* Sidebar Navigation */}
+        {/* Dynamic Customizable Sidebar */}
         <aside className="orbyt-sidebar">
-          <nav className="sidebar-nav">
-            <button
-              type="button"
-              className={`nav-item ${activeSection === 'home' ? 'active' : ''}`}
-              onClick={() => {
-                setActiveSection('home')
-                setSelectedPage(null)
-              }}
-            >
-              <span className="nav-icon">🪐</span>
-              <span>Home</span>
-            </button>
-            <button
-              type="button"
-              className={`nav-item ${activeSection === 'pages' ? 'active' : ''}`}
-              onClick={() => {
-                setActiveSection('pages')
-                setSelectedPage(null)
-              }}
-            >
-              <span className="nav-icon">📄</span>
-              <span>Pages</span>
-              <span className="nav-count">{pages.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`nav-item ${activeSection === 'automations' ? 'active' : ''}`}
-              onClick={() => {
-                setActiveSection('automations')
-                setSelectedPage(null)
-              }}
-            >
-              <span className="nav-icon">⚡</span>
-              <span>Automations</span>
-              <span className="badge-soon">Phase 2</span>
-            </button>
-            <button
-              type="button"
-              className={`nav-item ${activeSection === 'settings' ? 'active' : ''}`}
-              onClick={() => {
-                setActiveSection('settings')
-                setSelectedPage(null)
-              }}
-            >
-              <span className="nav-icon">⚙️</span>
-              <span>Settings</span>
-            </button>
+          <nav className="sidebar-nav dynamic-sidebar-flow">
+            {sidebarSections.map((section) => {
+              if (!section.visible) return null
+
+              if (section.id === 'nav_home') {
+                return (
+                  <button
+                    key="nav_home"
+                    type="button"
+                    className={`nav-item ${activeSection === 'home' && !selectedPage ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveSection('home')
+                      setSelectedPage(null)
+                    }}
+                  >
+                    <span className="nav-icon">🪐</span>
+                    <span>Home</span>
+                  </button>
+                )
+              }
+
+              if (section.id === 'nav_pages') {
+                return (
+                  <button
+                    key="nav_pages"
+                    type="button"
+                    className={`nav-item ${activeSection === 'pages' && !selectedPage ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveSection('pages')
+                      setSelectedPage(null)
+                    }}
+                  >
+                    <span className="nav-icon">📄</span>
+                    <span>Pages Explorer</span>
+                    <span className="nav-count">{pages.length}</span>
+                  </button>
+                )
+              }
+
+              if (section.id === 'quick_pinned') {
+                if (pinnedPages.length === 0) return null
+                return (
+                  <div key="quick_pinned" className="sidebar-pinned-section">
+                    <div className="sidebar-section-title-wrap">
+                      <span className="sidebar-section-title">📌 Pinned Shortcuts</span>
+                    </div>
+                    <div className="sidebar-pinned-list">
+                      {pinnedPages.map((page) => (
+                        <div
+                          key={page.id}
+                          className={`sidebar-pinned-chip ${selectedPage?.id === page.id ? 'active' : ''}`}
+                          onClick={() => setSelectedPage(page)}
+                        >
+                          <span className="chip-icon">{page.icon}</span>
+                          <span className="chip-label">{page.title}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )
+              }
+
+              if (section.id === 'pages_tree') {
+                return (
+                  <div key="pages_tree" className="sidebar-tree-section">
+                    <div className="sidebar-tree-header">
+                      <span className="tree-header-title">
+                        {currentModeInfo.icon} {currentModeInfo.label} Tree
+                      </span>
+                      <button
+                        type="button"
+                        className="sidebar-add-page-btn"
+                        onClick={() => {
+                          setNewPageParentId(null)
+                          setShowNewPageModal(true)
+                        }}
+                        title="Create top-level page in this mode"
+                      >
+                        +
+                      </button>
+                    </div>
+
+                    <div className="sidebar-tree-container">
+                      {loadingPages ? (
+                        <p className="sidebar-loading-text">Loading pages...</p>
+                      ) : modeFilteredPages.length === 0 ? (
+                        <p className="sidebar-empty-text">No pages in {currentModeInfo.label} mode.</p>
+                      ) : (
+                        <PageTreeView
+                          pages={modeFilteredPages}
+                          selectedPageId={selectedPage?.id}
+                          onSelectPage={(p) => setSelectedPage(p)}
+                          onAddSubPage={(parent, e) => handleOpenAddSubPage(parent, e)}
+                          onDeletePage={(id, e) => handleDeletePage(id, e)}
+                          expandedIds={expandedPageIds}
+                          onToggleExpand={(id) => toggleExpand(id)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                )
+              }
+
+              if (section.id === 'nav_automations') {
+                return (
+                  <button
+                    key="nav_automations"
+                    type="button"
+                    className={`nav-item ${activeSection === 'automations' && !selectedPage ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveSection('automations')
+                      setSelectedPage(null)
+                    }}
+                  >
+                    <span className="nav-icon">⚡</span>
+                    <span>Automations</span>
+                    <span className="badge-soon">Coming</span>
+                  </button>
+                )
+              }
+
+              if (section.id === 'nav_settings') {
+                return (
+                  <button
+                    key="nav_settings"
+                    type="button"
+                    className={`nav-item ${activeSection === 'settings' && !selectedPage ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveSection('settings')
+                      setSelectedPage(null)
+                    }}
+                  >
+                    <span className="nav-icon">⚙️</span>
+                    <span>Settings</span>
+                  </button>
+                )
+              }
+
+              return null
+            })}
           </nav>
 
+          {/* Sidebar Footer with Customize Button */}
           <div className="sidebar-footer">
+            <button
+              type="button"
+              className="sidebar-customize-toggle-btn"
+              onClick={() => setShowSidebarCustomizer(true)}
+              title="Customize sidebar navigation layout"
+            >
+              ⚙️ Customize Sidebar
+            </button>
+
             <div className="user-account-chip">
               <span className="chip-avatar">{user.name.charAt(0).toUpperCase()}</span>
               <div className="chip-info">
@@ -313,30 +806,29 @@ export default function App() {
 
         {/* Content Area */}
         <main className="orbyt-content">
-          {/* HOME SECTION */}
+          {/* HOME SECTION WITH CONFIGURABLE INTERFACE BUILDER DASHBOARD */}
           {activeSection === 'home' && !selectedPage && (
             <div className="home-dashboard">
               <div className="welcome-banner">
                 <div className="welcome-text">
                   <h1>Welcome to Orbyt, {user.name} 👋</h1>
                   <p>
-                    Your private, persistent workspace is online. You are currently in{' '}
-                    <strong style={{ color: currentModeInfo.color }}>
-                      {currentModeInfo.icon} {currentModeInfo.label} Mode
-                    </strong>
-                    .
+                    Phase 3 Personal Interface Builder active. Configure your dashboard widgets and sidebar below.
                   </p>
                 </div>
                 <button
                   type="button"
                   className="welcome-action-btn"
-                  onClick={() => setShowNewPageModal(true)}
+                  onClick={() => {
+                    setNewPageParentId(null)
+                    setShowNewPageModal(true)
+                  }}
                 >
                   Create {currentModeInfo.label} Page
                 </button>
               </div>
 
-              {/* Mode Overview Card */}
+              {/* Mode Context Banner */}
               <div className="mode-banner-card" style={{ borderLeftColor: currentModeInfo.color }}>
                 <div className="mode-banner-header">
                   <span className="mode-large-icon">{currentModeInfo.icon}</span>
@@ -347,106 +839,56 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Stats Grid */}
-              <div className="stats-grid">
-                <div className="stat-card">
-                  <span className="stat-label">Total Private Pages</span>
-                  <span className="stat-value">{pages.length}</span>
-                  <span className="stat-subtext">Stored in Neon Postgres</span>
-                </div>
-                <div className="stat-card">
-                  <span className="stat-label">Active Mode Pages</span>
-                  <span className="stat-value">{filteredPages.length}</span>
-                  <span className="stat-subtext">Tagged as {currentModeInfo.label}</span>
-                </div>
-                <div className="stat-card">
-                  <span className="stat-label">Workspace Isolation</span>
-                  <span className="stat-value status-online">Enforced</span>
-                  <span className="stat-subtext">User ID session verification</span>
-                </div>
-              </div>
-
-              {/* Recent Pages */}
-              <div className="recent-pages-section">
-                <div className="section-header">
-                  <h2>Recent Pages ({currentModeInfo.label} Mode)</h2>
-                  <button
-                    type="button"
-                    className="view-all-link"
-                    onClick={() => setActiveSection('pages')}
-                  >
-                    View All Pages →
-                  </button>
-                </div>
-
-                {loadingPages ? (
-                  <p className="loading-state">Loading private pages from Neon...</p>
-                ) : filteredPages.length === 0 ? (
-                  <div className="empty-pages-card">
-                    <span className="empty-icon">{currentModeInfo.icon}</span>
-                    <h3>No pages yet in {currentModeInfo.label} Mode</h3>
-                    <p>Start your thinking by creating a page in this mode.</p>
-                    <button
-                      type="button"
-                      className="primary-btn"
-                      onClick={() => setShowNewPageModal(true)}
-                    >
-                      + Create First Page
-                    </button>
-                  </div>
-                ) : (
-                  <div className="pages-grid">
-                    {filteredPages.slice(0, 6).map((page) => (
-                      <div
-                        key={page.id}
-                        className="page-card"
-                        onClick={() => setSelectedPage(page)}
-                      >
-                        <div className="page-card-header">
-                          <span className="page-icon">{page.icon}</span>
-                          <span className="page-mode-tag">{page.mode}</span>
-                        </div>
-                        <h4 className="page-title">{page.title}</h4>
-                        <p className="page-snippet">
-                          {page.content ? page.content.slice(0, 100) : 'Empty document...'}
-                        </p>
-                        <div className="page-card-footer">
-                          <span className="page-date">
-                            {new Date(page.updated_at).toLocaleDateString()}
-                          </span>
-                          <button
-                            type="button"
-                            className="card-delete-btn"
-                            onClick={(e) => handleDeletePage(page.id, e)}
-                            title="Delete page"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {/* Configurable Widgets Dashboard */}
+              <DashboardBuilder
+                layout={
+                  interfaceSettings?.dashboard_layout || {
+                    widgets: [
+                      { id: 'w-recent-pages', type: 'recent_pages', title: 'Recent Pages', enabled: true, settings: { limit: 6 } },
+                      { id: 'w-pinned-pages', type: 'pinned_pages', title: 'Pinned Pages', enabled: true, settings: { limit: 6 } },
+                      { id: 'w-tasks', type: 'tasks', title: 'Active Workspace Tasks', enabled: true, settings: { showCompleted: true } },
+                      { id: 'w-shortcuts', type: 'project_shortcuts', title: 'Project Shortcuts', enabled: true, settings: {} },
+                      { id: 'w-deadlines', type: 'deadlines', title: 'Target Milestones', enabled: true, settings: {} },
+                    ],
+                  }
+                }
+                pages={pages}
+                tasks={tasks}
+                deadlines={deadlines}
+                activeMode={activeMode}
+                accentColor={currentModeInfo.color}
+                onSelectPage={(p) => setSelectedPage(p)}
+                onTogglePin={handleTogglePin}
+                onToggleTask={handleToggleTask}
+                onAddDeadline={handleAddDeadline}
+                onToggleDeadline={handleToggleDeadline}
+                onDeleteDeadline={handleDeleteDeadline}
+                onUpdateLayout={handleUpdateDashboardLayout}
+                onResetLayout={handleResetDashboardLayout}
+                saveStatus={layoutSaveStatus}
+              />
             </div>
           )}
 
-          {/* PAGES SECTION */}
+          {/* PAGES EXPLORER SECTION */}
           {activeSection === 'pages' && !selectedPage && (
             <div className="pages-section-view">
               <div className="section-header">
                 <div>
-                  <h1>Workspace Pages</h1>
+                  <h1>Workspace Pages Explorer</h1>
                   <p className="section-subtext">
-                    All private pages in <strong>{workspace?.name}</strong>
+                    Hierarchical structure and nesting in <strong>{workspace?.name}</strong>
                   </p>
                 </div>
                 <button
                   type="button"
                   className="primary-btn"
-                  onClick={() => setShowNewPageModal(true)}
+                  onClick={() => {
+                    setNewPageParentId(null)
+                    setShowNewPageModal(true)
+                  }}
                 >
-                  + Add Page
+                  + Add Top-Level Page
                 </button>
               </div>
 
@@ -482,7 +924,7 @@ export default function App() {
                 </button>
               </div>
 
-              {filteredPages.length === 0 ? (
+              {modeFilteredPages.length === 0 ? (
                 <div className="empty-pages-card">
                   <span className="empty-icon">{currentModeInfo.icon}</span>
                   <h3>No {currentModeInfo.label} pages found</h3>
@@ -490,104 +932,202 @@ export default function App() {
                   <button
                     type="button"
                     className="primary-btn"
-                    onClick={() => setShowNewPageModal(true)}
+                    onClick={() => {
+                      setNewPageParentId(null)
+                      setShowNewPageModal(true)
+                    }}
                   >
                     + Create {currentModeInfo.label} Page
                   </button>
                 </div>
               ) : (
-                <div className="pages-list">
-                  {filteredPages.map((page) => (
-                    <div
-                      key={page.id}
-                      className="page-row"
-                      onClick={() => setSelectedPage(page)}
-                    >
-                      <div className="page-row-left">
-                        <span className="row-icon">{page.icon}</span>
-                        <div>
-                          <div className="row-title">{page.title}</div>
-                          <div className="row-preview">
-                            {page.content ? page.content.slice(0, 80) : 'No content'}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="page-row-right">
-                        <span className="row-mode-badge">{page.mode}</span>
-                        <span className="row-date">
-                          {new Date(page.updated_at).toLocaleDateString()}
-                        </span>
-                        <button
-                          type="button"
-                          className="row-delete-btn"
-                          onClick={(e) => handleDeletePage(page.id, e)}
-                          title="Delete"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                <div className="pages-explorer-card">
+                  <div className="explorer-card-header">
+                    <span className="explorer-title">
+                      Tree Structure ({modeFilteredPages.length} pages in {currentModeInfo.label})
+                    </span>
+                    <span className="explorer-sub">
+                      Use '+' on any page to nest sub-pages underneath it. Click 📌 to pin pages to your dashboard.
+                    </span>
+                  </div>
+                  <PageTreeView
+                    pages={modeFilteredPages}
+                    selectedPageId={undefined}
+                    onSelectPage={(p) => setSelectedPage(p)}
+                    onAddSubPage={(parent, e) => handleOpenAddSubPage(parent, e)}
+                    onDeletePage={(id, e) => handleDeletePage(id, e)}
+                    expandedIds={expandedPageIds}
+                    onToggleExpand={(id) => toggleExpand(id)}
+                  />
                 </div>
               )}
             </div>
           )}
 
-          {/* PAGE DETAIL / VIEWER */}
+          {/* PAGE DETAIL / CONTENT ENGINE VIEW */}
           {selectedPage && (
             <div className="page-detail-view">
+              {/* Detail Toolbar & Breadcrumbs */}
               <div className="detail-toolbar">
-                <button
-                  type="button"
-                  className="back-btn"
-                  onClick={() => setSelectedPage(null)}
-                >
-                  ← Back to {activeSection === 'pages' ? 'Pages' : 'Home'}
-                </button>
+                <div className="breadcrumb-nav">
+                  <button
+                    type="button"
+                    className="breadcrumb-root-btn"
+                    onClick={() => setSelectedPage(null)}
+                  >
+                    ← All Pages
+                  </button>
+                  <span className="breadcrumb-separator">/</span>
+                  {breadcrumbTrail.map((item, index) => {
+                    const isLast = index === breadcrumbTrail.length - 1
+                    return (
+                      <span key={item.id} className="breadcrumb-step">
+                        {isLast ? (
+                          <span className="breadcrumb-current">
+                            {item.icon} {item.title}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="breadcrumb-link"
+                            onClick={() => setSelectedPage(item)}
+                          >
+                            {item.icon} {item.title}
+                          </button>
+                        )}
+                        {!isLast && <span className="breadcrumb-separator">/</span>}
+                      </span>
+                    )
+                  })}
+                </div>
+
                 <div className="detail-meta">
+                  {/* Pin Page Toggle */}
+                  <button
+                    type="button"
+                    className={`detail-pin-btn ${selectedPage.pinned ? 'pinned' : ''}`}
+                    onClick={() => handleTogglePin(selectedPage.id, selectedPage.pinned)}
+                    title={selectedPage.pinned ? 'Unpin this page' : 'Pin to dashboard and sidebar'}
+                  >
+                    📌 {selectedPage.pinned ? 'Pinned' : 'Pin Page'}
+                  </button>
+
                   <span className="detail-mode-badge">{selectedPage.mode}</span>
                   <button
                     type="button"
                     className="detail-delete-btn"
                     onClick={() => handleDeletePage(selectedPage.id)}
+                    title="Delete this page and its nested sub-pages"
                   >
                     Delete Page
                   </button>
                 </div>
               </div>
 
-              <div className="page-content-card">
-                <div className="page-title-header">
-                  <span className="page-hero-icon">{selectedPage.icon}</span>
-                  <h1>{selectedPage.title}</h1>
+              {/* Page Document Container */}
+              <div className="page-document-card">
+                {/* Page Title & Metadata Strip */}
+                <div className="page-header-strip">
+                  {/* Icon Picker */}
+                  <div className="icon-selector-wrap">
+                    <select
+                      className="icon-dropdown"
+                      value={selectedPage.icon}
+                      onChange={(e) => handlePageIconChange(e.target.value)}
+                      title="Change page icon"
+                    >
+                      {AVAILABLE_ICONS.map((ic) => (
+                        <option key={ic} value={ic}>
+                          {ic}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Large In-place Editable Title */}
+                  <input
+                    type="text"
+                    className="page-hero-title-input"
+                    value={pageTitleDraft}
+                    onChange={(e) => handlePageTitleChange(e.target.value)}
+                    placeholder="Untitled Page..."
+                  />
                 </div>
-                <div className="page-meta-bar">
-                  <span>Created: {new Date(selectedPage.created_at).toLocaleString()}</span>
-                  <span>•</span>
-                  <span>Last Updated: {new Date(selectedPage.updated_at).toLocaleString()}</span>
+
+                {/* Page Nesting & Attributes Panel */}
+                <div className="page-attributes-panel">
+                  <div className="attribute-item">
+                    <span className="attr-label">Parent Page:</span>
+                    <select
+                      className="attr-select"
+                      value={selectedPage.parent_page_id || ''}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        handlePageParentChange(val ? val : null)
+                      }}
+                      title="Nesting location in hierarchy"
+                    >
+                      <option value="">(None - Top Level Root)</option>
+                      {candidateParents.map((cand) => (
+                        <option key={cand.id} value={cand.id}>
+                          {cand.icon} {cand.title} ({cand.mode})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="attribute-item">
+                    <span className="attr-label">Mode:</span>
+                    <select
+                      className="attr-select"
+                      value={selectedPage.mode}
+                      onChange={(e) => handlePageModeChange(e.target.value as OrbytMode)}
+                    >
+                      {MODES.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.icon} {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="attribute-item meta-dates">
+                    <span>Created: {new Date(selectedPage.created_at).toLocaleDateString()}</span>
+                  </div>
                 </div>
-                <div className="page-body-content">
-                  {selectedPage.content ? (
-                    <p className="page-text-paragraph">{selectedPage.content}</p>
-                  ) : (
-                    <p className="empty-content-text">
-                      This page is currently empty. Phase 2 will introduce the full collaborative rich text editor.
-                    </p>
-                  )}
+
+                {/* Content Engine: Practical Block Editor */}
+                <div className="block-editor-mount">
+                  <BlockEditor
+                    key={selectedPage.id}
+                    pageId={selectedPage.id}
+                    pageTitle={selectedPage.title}
+                    sessionToken={sessionToken || undefined}
+                    accentColor={currentModeInfo.color}
+                  />
+                </div>
+
+                {/* Attached Resource Links */}
+                <div className="resource-links-mount">
+                  <ResourceLinks
+                    key={selectedPage.id}
+                    pageId={selectedPage.id}
+                    sessionToken={sessionToken || undefined}
+                    accentColor={currentModeInfo.color}
+                  />
                 </div>
               </div>
             </div>
           )}
 
-          {/* AUTOMATIONS (PHASE 2 PLACEHOLDER) */}
+          {/* AUTOMATIONS (COMING SOON) */}
           {activeSection === 'automations' && (
             <div className="placeholder-view">
               <div className="placeholder-card">
                 <div className="placeholder-icon">⚡</div>
-                <h2>Orbyt Automations (Phase 2)</h2>
+                <h2>Orbyt Automations (Upcoming)</h2>
                 <p className="placeholder-description">
-                  Workflow automations, background triggers, and scheduled jobs are arriving in Phase 2.
-                  Your private workspace database and Neon primitives are configured to support these capabilities:
+                  Workflow automations, background triggers, and scheduled jobs integrate on top of your private Neon Postgres data engine.
                 </p>
 
                 <div className="feature-preview-grid">
@@ -606,7 +1146,7 @@ export default function App() {
                 </div>
 
                 <div className="placeholder-status-badge">
-                  <span>Workspace Status: Private & Ready</span>
+                  <span>Workspace Status: Private & Connected</span>
                 </div>
               </div>
             </div>
@@ -616,9 +1156,46 @@ export default function App() {
           {activeSection === 'settings' && (
             <div className="settings-view">
               <h1>Settings & Account</h1>
-              <p className="section-subtext">Manage your workspace and authentication</p>
+              <p className="section-subtext">Manage your workspace, personal interface, and authentication</p>
 
               <div className="settings-grid">
+                {/* Interface Settings Card */}
+                <div className="settings-card">
+                  <h3>Personal Interface Builder</h3>
+                  <div className="setting-row">
+                    <span className="setting-label">Dashboard Widgets</span>
+                    <span className="setting-value">
+                      {interfaceSettings?.dashboard_layout?.widgets?.filter((w) => w.enabled)?.length || 5} active
+                    </span>
+                  </div>
+                  <div className="setting-row">
+                    <span className="setting-label">Sidebar Sections</span>
+                    <span className="setting-value">
+                      {sidebarSections.filter((s) => s.visible).length} visible
+                    </span>
+                  </div>
+                  <div className="setting-row">
+                    <span className="setting-label">Pinned Pages</span>
+                    <span className="setting-value">{pinnedPages.length} pages</span>
+                  </div>
+                  <div className="setting-actions">
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={() => setShowSidebarCustomizer(true)}
+                    >
+                      Customize Sidebar Layout
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={handleResetDashboardLayout}
+                    >
+                      Reset Dashboard Widgets
+                    </button>
+                  </div>
+                </div>
+
                 {/* User Account Info */}
                 <div className="settings-card">
                   <h3>Account Profile</h3>
@@ -650,7 +1227,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Workspace Info */}
+                {/* Workspace Details */}
                 <div className="settings-card">
                   <h3>Workspace Details</h3>
                   <div className="setting-row">
@@ -662,18 +1239,12 @@ export default function App() {
                     <span className="setting-value code-font">{workspace?.id || '—'}</span>
                   </div>
                   <div className="setting-row">
-                    <span className="setting-label">Created At</span>
-                    <span className="setting-value">
-                      {workspace?.created_at ? new Date(workspace.created_at).toLocaleDateString() : '—'}
-                    </span>
+                    <span className="setting-label">Database Persistence</span>
+                    <span className="setting-value status-online">Neon Postgres (Isolated Per User)</span>
                   </div>
                   <div className="setting-row">
-                    <span className="setting-label">Database Branch</span>
-                    <span className="setting-value code-font">production</span>
-                  </div>
-                  <div className="setting-row">
-                    <span className="setting-label">Access Policy</span>
-                    <span className="setting-value status-online">Strict Private User Ownership</span>
+                    <span className="setting-label">Phase Status</span>
+                    <span className="setting-value status-online">Phase 3: Personal Interface Builder</span>
                   </div>
                 </div>
               </div>
@@ -682,12 +1253,24 @@ export default function App() {
         </main>
       </div>
 
+      {/* SIDEBAR CUSTOMIZATION MODAL */}
+      {showSidebarCustomizer && (
+        <SidebarCustomizerModal
+          preferences={{ sections: sidebarSections }}
+          onUpdatePreferences={handleUpdateSidebarPreferences}
+          onResetPreferences={handleResetSidebarPreferences}
+          onClose={() => setShowSidebarCustomizer(false)}
+        />
+      )}
+
       {/* CREATE NEW PAGE MODAL */}
       {showNewPageModal && (
         <div className="modal-backdrop" onClick={() => setShowNewPageModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Create Page in {activeMode} Mode</h3>
+              <h3>
+                {newPageParentId ? 'Create Sub-Page' : `Create Page in ${activeMode} Mode`}
+              </h3>
               <button
                 type="button"
                 className="modal-close"
@@ -705,7 +1288,7 @@ export default function App() {
                 <input
                   id="page-title"
                   type="text"
-                  placeholder="e.g., Weekly Sprint Goals, Research Notes..."
+                  placeholder="e.g., Weekly Sprint Goals, Systems Architecture..."
                   value={newPageTitle}
                   onChange={(e) => setNewPageTitle(e.target.value)}
                   required
@@ -715,15 +1298,20 @@ export default function App() {
               </div>
 
               <div className="form-group">
-                <label htmlFor="page-content">Initial Notes (Optional)</label>
-                <textarea
-                  id="page-content"
-                  rows={4}
-                  placeholder="Jot down preliminary thoughts or outline..."
-                  value={newPageContent}
-                  onChange={(e) => setNewPageContent(e.target.value)}
-                  className="modal-textarea"
-                />
+                <label htmlFor="page-parent">Parent Page (Nesting)</label>
+                <select
+                  id="page-parent"
+                  className="modal-input"
+                  value={newPageParentId || ''}
+                  onChange={(e) => setNewPageParentId(e.target.value ? e.target.value : null)}
+                >
+                  <option value="">(None - Top-level Page)</option>
+                  {pages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.icon} {p.title} ({p.mode})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="form-group">
@@ -755,7 +1343,7 @@ export default function App() {
                   className="primary-btn"
                   disabled={creatingPage || !newPageTitle.trim()}
                 >
-                  {creatingPage ? 'Creating...' : 'Save Page'}
+                  {creatingPage ? 'Creating...' : 'Create Page'}
                 </button>
               </div>
             </form>
