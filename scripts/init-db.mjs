@@ -87,18 +87,30 @@ async function init() {
     ADD COLUMN IF NOT EXISTS pinned BOOLEAN DEFAULT FALSE;
   `);
 
-  // Phase 3: Interface Settings table (Dashboard layouts, sidebar preferences)
+  // Phase 3 & 4: Interface Settings table (Dashboard layouts, sidebar preferences, active mode, mode preferences)
   await sql.query(`
     CREATE TABLE IF NOT EXISTS public.workspace_interface_settings (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
       user_id UUID NOT NULL UNIQUE REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+      active_mode TEXT NOT NULL DEFAULT 'Personal',
       dashboard_layout JSONB NOT NULL DEFAULT '{"widgets": []}'::jsonb,
       sidebar_preferences JSONB NOT NULL DEFAULT '{"sections": []}'::jsonb,
       custom_shortcuts JSONB NOT NULL DEFAULT '[]'::jsonb,
+      mode_preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
       created_at TIMESTAMPTZ DEFAULT NOW(),
       updated_at TIMESTAMPTZ DEFAULT NOW()
     );
+  `);
+
+  await sql.query(`
+    ALTER TABLE public.workspace_interface_settings
+    ADD COLUMN IF NOT EXISTS active_mode TEXT NOT NULL DEFAULT 'Personal';
+  `);
+
+  await sql.query(`
+    ALTER TABLE public.workspace_interface_settings
+    ADD COLUMN IF NOT EXISTS mode_preferences JSONB NOT NULL DEFAULT '{}'::jsonb;
   `);
 
   // Phase 3: Deadlines & Milestones table
@@ -119,6 +131,7 @@ async function init() {
   // Indexes
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspaces_user_id ON public.workspaces(user_id);`);
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_user_id ON public.workspace_pages(user_id);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_mode ON public.workspace_pages(user_id, mode);`);
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_workspace_id ON public.workspace_pages(workspace_id);`);
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_parent_page_id ON public.workspace_pages(parent_page_id);`);
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_pinned ON public.workspace_pages(pinned);`);
@@ -128,6 +141,12 @@ async function init() {
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_links_user_id ON public.workspace_page_links(user_id);`);
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_interface_user_id ON public.workspace_interface_settings(user_id);`);
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_deadlines_user_id ON public.workspace_deadlines(user_id);`);
+
+  // Phase 4 Non-destructive migration: map legacy starter modes Build -> Projects and Focus -> Work
+  await sql.query(`UPDATE public.workspace_pages SET mode = 'Projects' WHERE mode = 'Build';`);
+  await sql.query(`UPDATE public.workspace_pages SET mode = 'Work' WHERE mode = 'Focus';`);
+  await sql.query(`UPDATE public.workspace_deadlines SET mode = 'Projects' WHERE mode = 'Build';`);
+  await sql.query(`UPDATE public.workspace_deadlines SET mode = 'Work' WHERE mode = 'Focus';`);
 
   // Data migration: ensure existing pages with non-empty text content have an initial paragraph block
   await sql.query(`
@@ -140,7 +159,7 @@ async function init() {
       );
   `);
 
-  console.log('Schema created and migrated successfully for Phase 1, Phase 2 & Phase 3 (Personal Interface Builder)!');
+  console.log('Schema created and migrated successfully for Phase 1, Phase 2, Phase 3 & Phase 4 (Modes)!');
 }
 
 init().catch((err) => {

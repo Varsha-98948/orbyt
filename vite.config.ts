@@ -4,22 +4,47 @@ import { handleApiRequest } from './server/api.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const currentDir = typeof import.meta.dirname === 'string'
+  ? import.meta.dirname
+  : path.dirname(fileURLToPath(import.meta.url))
 
 function resolveDbUrl(current: string): string {
-  if (current) return current
-  if (process.env.DATABASE_URL) return process.env.DATABASE_URL
+  if (current && current.trim()) return current.trim()
+  if (process.env.DATABASE_URL && process.env.DATABASE_URL.trim()) return process.env.DATABASE_URL.trim()
+  if (process.env.DATABASE_URL_UNPOOLED && process.env.DATABASE_URL_UNPOOLED.trim()) return process.env.DATABASE_URL_UNPOOLED.trim()
+  const candidateDirs = [
+    process.cwd(),
+    path.resolve(process.cwd(), 'orbyt'),
+    path.resolve(process.cwd(), '..'),
+    currentDir,
+  ]
   const envFiles = ['.env.local', '.env']
-  for (const f of envFiles) {
-    const full = path.resolve(process.cwd(), f)
-    if (fs.existsSync(full)) {
-      try {
-        const content = fs.readFileSync(full, 'utf-8')
-        const match = content.match(/DATABASE_URL="?([^"\n\r]+)"?/)
-        if (match && match[1]) {
-          return match[1].trim()
+  for (const dir of candidateDirs) {
+    for (const f of envFiles) {
+      const full = path.resolve(dir, f)
+      if (fs.existsSync(full)) {
+        try {
+          const content = fs.readFileSync(full, 'utf-8')
+          const lines = content.split(/\r?\n/)
+          for (const line of lines) {
+            const trimmed = line.trim()
+            if (trimmed.startsWith('DATABASE_URL=')) {
+              const val = trimmed.split('=').slice(1).join('=').trim().replace(/^["']|["']$/g, '')
+              if (val) return val
+            }
+          }
+          for (const line of lines) {
+            const trimmed = line.trim()
+            if (trimmed.startsWith('DATABASE_URL_UNPOOLED=')) {
+              const val = trimmed.split('=').slice(1).join('=').trim().replace(/^["']|["']$/g, '')
+              if (val) return val
+            }
+          }
+        } catch {
+          // ignore read error
         }
-      } catch {
-        // ignore read error
       }
     }
   }

@@ -229,23 +229,23 @@ export function ProjectShortcutsWidget({
   pages,
   onSelectPage,
 }: WidgetRenderProps) {
-  const buildAndFocusPages = pages.filter(
-    (p) => p.mode === 'Build' || p.mode === 'Focus'
+  const projectPages = pages.filter(
+    (p) => p.mode === 'Projects' || p.mode === 'Work' || p.mode === 'Build' || p.mode === 'Focus'
   )
 
-  if (buildAndFocusPages.length === 0) {
+  if (projectPages.length === 0) {
     return (
       <div className="widget-empty-state">
         <span className="empty-icon">⚡</span>
         <p>No project shortcuts yet.</p>
-        <span className="empty-hint">Create pages in Build or Focus mode for one-click jumping.</span>
+        <span className="empty-hint">Create pages in Projects or Work mode for quick navigation.</span>
       </div>
     )
   }
 
   return (
     <div className="widget-shortcuts-list">
-      {buildAndFocusPages.slice(0, 8).map((page) => (
+      {projectPages.slice(0, 8).map((page) => (
         <div
           key={page.id}
           className="widget-shortcut-chip"

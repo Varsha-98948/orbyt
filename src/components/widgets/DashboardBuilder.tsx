@@ -133,7 +133,7 @@ export function DashboardBuilder({
   const handleConfirmReset = () => {
     if (
       window.confirm(
-        'Reset dashboard layout to default configuration? Your customized widget arrangement will be replaced.'
+        `Reset ${activeMode} mode dashboard layout to default configuration? Your customized widget arrangement for this mode will be replaced.`
       )
     ) {
       onResetLayout()
@@ -146,7 +146,15 @@ export function DashboardBuilder({
       {/* Dashboard Top Customization Bar */}
       <div className="dashboard-toolbar">
         <div className="toolbar-left">
-          <span className="dashboard-section-label">Personal Interface Dashboard</span>
+          <div className="dashboard-label-group">
+            <span className="dashboard-section-label">{activeMode} Mode Dashboard</span>
+            <span
+              className="dashboard-mode-pill"
+              style={{ backgroundColor: `${accentColor}20`, color: accentColor, borderColor: accentColor }}
+            >
+              {activeMode}
+            </span>
+          </div>
           {saveStatus === 'saving' && (
             <span className="builder-save-pill saving">⟳ Saving layout...</span>
           )}

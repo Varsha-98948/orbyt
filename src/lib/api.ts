@@ -14,7 +14,7 @@ export interface Workspace {
   updated_at: string
 }
 
-export type OrbytMode = 'Study' | 'Build' | 'Focus' | 'Personal'
+export type OrbytMode = 'Work' | 'Personal' | 'Study' | 'Projects' | (string & {})
 
 export interface WorkspacePage {
   id: string
@@ -400,13 +400,20 @@ export interface SidebarPreferences {
   sections: SidebarSectionConfig[]
 }
 
+export interface ModePreference {
+  dashboard_layout?: DashboardLayout
+  sidebar_preferences?: SidebarPreferences
+}
+
 export interface InterfaceSettings {
   id?: string
   workspace_id?: string
   user_id?: string
+  active_mode?: OrbytMode
   dashboard_layout: DashboardLayout
   sidebar_preferences: SidebarPreferences
   custom_shortcuts?: Array<{ title: string; url: string; mode?: string }>
+  mode_preferences?: Record<string, ModePreference>
   updated_at?: string
 }
 
@@ -446,11 +453,31 @@ export async function fetchInterfaceSettings(token?: string): Promise<InterfaceS
   return data.settings
 }
 
+export async function updateActiveMode(
+  active_mode: OrbytMode,
+  token?: string
+): Promise<{ ok: boolean; active_mode: OrbytMode }> {
+  const res = await fetch('/api/workspace/mode', {
+    method: 'PATCH',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify({ active_mode }),
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to update active mode')
+  }
+  return data
+}
+
 export async function saveInterfaceSettings(
   settings: {
+    active_mode?: OrbytMode
+    mode?: OrbytMode
     dashboard_layout?: DashboardLayout
     sidebar_preferences?: SidebarPreferences
     custom_shortcuts?: unknown[]
+    mode_preferences?: Record<string, ModePreference>
   },
   token?: string
 ): Promise<InterfaceSettings> {
@@ -467,11 +494,15 @@ export async function saveInterfaceSettings(
   return data.settings
 }
 
-export async function resetInterfaceSettings(token?: string): Promise<InterfaceSettings> {
+export async function resetInterfaceSettings(
+  mode?: OrbytMode,
+  token?: string
+): Promise<InterfaceSettings> {
   const res = await fetch('/api/workspace/interface/reset', {
     method: 'POST',
     headers: getAuthHeaders(token),
     credentials: 'include',
+    body: JSON.stringify({ mode }),
   })
   const data = await res.json()
   if (!data.ok || !data.settings) {

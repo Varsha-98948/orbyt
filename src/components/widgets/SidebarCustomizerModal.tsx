@@ -2,6 +2,8 @@ import { type SidebarPreferences } from '../../lib/api'
 
 interface SidebarCustomizerModalProps {
   preferences: SidebarPreferences
+  modeName?: string
+  modeColor?: string
   onUpdatePreferences: (next: SidebarPreferences) => void
   onResetPreferences: () => void
   onClose: () => void
@@ -9,6 +11,8 @@ interface SidebarCustomizerModalProps {
 
 export function SidebarCustomizerModal({
   preferences,
+  modeName,
+  modeColor,
   onUpdatePreferences,
   onResetPreferences,
   onClose,
@@ -40,7 +44,10 @@ export function SidebarCustomizerModal({
   }
 
   const handleReset = () => {
-    if (window.confirm('Reset sidebar navigation layout to standard defaults?')) {
+    const targetMsg = modeName
+      ? `Reset sidebar navigation layout for ${modeName} mode to standard defaults?`
+      : 'Reset sidebar navigation layout to standard defaults?'
+    if (window.confirm(targetMsg)) {
       onResetPreferences()
     }
   }
@@ -50,8 +57,18 @@ export function SidebarCustomizerModal({
       <div className="modal-card sidebar-customizer-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="modal-header-text">
-            <h3>Customize Sidebar Navigation</h3>
-            <p>Show, hide, and reorder sections. Changes apply instantly.</p>
+            <div className="modal-title-row">
+              <h3>Customize Sidebar Navigation</h3>
+              {modeName && (
+                <span
+                  className="mode-indicator-chip"
+                  style={{ borderColor: modeColor || '#8b5cf6', color: modeColor || '#8b5cf6' }}
+                >
+                  {modeName} Mode
+                </span>
+              )}
+            </div>
+            <p>Show, hide, and reorder sections for this mode. Changes apply instantly.</p>
           </div>
           <button type="button" className="modal-close" onClick={onClose}>
             ✕

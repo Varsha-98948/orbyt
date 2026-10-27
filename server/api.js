@@ -2,9 +2,12 @@ import { neon } from '@neondatabase/serverless';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { fileURLToPath } from 'node:url';
+
 /**
  * Robust fallback resolution for database connection URL.
- * Ensures the API never fails if DATABASE_URL is present in process.env or .env.local
+ * Ensures the API never fails if DATABASE_URL is present in process.env, .env.local,
+ * or parent/child project directories.
  * @param {string} [providedUrl]
  * @returns {string}
  */
@@ -12,22 +15,48 @@ export function getEffectiveDbUrl(providedUrl) {
   if (providedUrl && typeof providedUrl === 'string' && providedUrl.trim()) {
     return providedUrl.trim();
   }
-  if (process.env.DATABASE_URL) {
+  if (process.env.DATABASE_URL && process.env.DATABASE_URL.trim()) {
     return process.env.DATABASE_URL.trim();
+  }
+  if (process.env.DATABASE_URL_UNPOOLED && process.env.DATABASE_URL_UNPOOLED.trim()) {
+    return process.env.DATABASE_URL_UNPOOLED.trim();
   }
   try {
     const cwd = process.cwd();
     const candidatePaths = [
       path.resolve(cwd, '.env.local'),
       path.resolve(cwd, '.env'),
+      path.resolve(cwd, 'orbyt', '.env.local'),
+      path.resolve(cwd, 'orbyt', '.env'),
       path.resolve(cwd, '..', '.env.local'),
+      path.resolve(cwd, '..', '.env'),
     ];
+    try {
+      const fileDir = path.dirname(fileURLToPath(import.meta.url));
+      candidatePaths.push(path.resolve(fileDir, '..', '.env.local'));
+      candidatePaths.push(path.resolve(fileDir, '..', '.env'));
+      candidatePaths.push(path.resolve(fileDir, '..', '..', '.env.local'));
+    } catch {
+      // ignore
+    }
+
     for (const f of candidatePaths) {
       if (fs.existsSync(f)) {
         const text = fs.readFileSync(f, 'utf-8');
-        const m = text.match(/DATABASE_URL="?([^"\n\r]+)"?/);
-        if (m && m[1]) {
-          return m[1].trim();
+        const lines = text.split(/\r?\n/);
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (trimmed.startsWith('DATABASE_URL=')) {
+            const val = trimmed.split('=').slice(1).join('=').trim().replace(/^["']|["']$/g, '');
+            if (val) return val;
+          }
+        }
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (trimmed.startsWith('DATABASE_URL_UNPOOLED=')) {
+            const val = trimmed.split('=').slice(1).join('=').trim().replace(/^["']|["']$/g, '');
+            if (val) return val;
+          }
         }
       }
     }
@@ -189,6 +218,8 @@ function validateAndSanitizeUrl(rawUrl) {
 }
 
 export const DEFAULT_INTERFACE_SETTINGS = {
+  active_mode: 'Personal',
+  mode_preferences: {},
   dashboard_layout: {
     widgets: [
       {
@@ -243,7 +274,7 @@ export const DEFAULT_INTERFACE_SETTINGS = {
 
 let schemaChecked = false;
 /**
- * Idempotently ensures all Phase 1, Phase 2, and Phase 3 schema, columns, and indexes exist.
+ * Idempotently ensures all Phase 1, Phase 2, Phase 3, and Phase 4 schema, columns, and indexes exist.
  * @param {ReturnType<typeof neon>} sql
  */
 async function ensureSchema(sql) {
@@ -312,18 +343,30 @@ async function ensureSchema(sql) {
       );
     `);
 
-    // Phase 3: Interface Builder layout & sidebar preferences
+    // Phase 3 & 4: Interface Builder layout, active mode & mode-specific preferences
     await sql.query(`
       CREATE TABLE IF NOT EXISTS public.workspace_interface_settings (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
         user_id UUID NOT NULL UNIQUE REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        active_mode TEXT NOT NULL DEFAULT 'Personal',
         dashboard_layout JSONB NOT NULL DEFAULT '{"widgets": []}'::jsonb,
         sidebar_preferences JSONB NOT NULL DEFAULT '{"sections": []}'::jsonb,
         custom_shortcuts JSONB NOT NULL DEFAULT '[]'::jsonb,
+        mode_preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
         created_at TIMESTAMPTZ DEFAULT NOW(),
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
+    `);
+
+    await sql.query(`
+      ALTER TABLE public.workspace_interface_settings
+      ADD COLUMN IF NOT EXISTS active_mode TEXT NOT NULL DEFAULT 'Personal';
+    `);
+
+    await sql.query(`
+      ALTER TABLE public.workspace_interface_settings
+      ADD COLUMN IF NOT EXISTS mode_preferences JSONB NOT NULL DEFAULT '{}'::jsonb;
     `);
 
     // Phase 3: Deadlines & Milestones tracking
@@ -343,6 +386,7 @@ async function ensureSchema(sql) {
 
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspaces_user_id ON public.workspaces(user_id);`);
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_user_id ON public.workspace_pages(user_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_mode ON public.workspace_pages(user_id, mode);`);
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_workspace_id ON public.workspace_pages(workspace_id);`);
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_parent_page_id ON public.workspace_pages(parent_page_id);`);
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_pinned ON public.workspace_pages(pinned);`);
@@ -352,6 +396,12 @@ async function ensureSchema(sql) {
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_links_user_id ON public.workspace_page_links(user_id);`);
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_interface_user_id ON public.workspace_interface_settings(user_id);`);
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_deadlines_user_id ON public.workspace_deadlines(user_id);`);
+
+    // Phase 4 Non-destructive migration: map legacy starter modes Build -> Projects and Focus -> Work
+    await sql.query(`UPDATE public.workspace_pages SET mode = 'Projects' WHERE mode = 'Build';`);
+    await sql.query(`UPDATE public.workspace_pages SET mode = 'Work' WHERE mode = 'Focus';`);
+    await sql.query(`UPDATE public.workspace_deadlines SET mode = 'Projects' WHERE mode = 'Build';`);
+    await sql.query(`UPDATE public.workspace_deadlines SET mode = 'Work' WHERE mode = 'Focus';`);
 
     // Safely migrate existing legacy pages with non-empty content to have an initial paragraph block
     await sql.query(`
@@ -442,26 +492,26 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
           [user.id, `${user.name}'s Workspace`, JSON.stringify(DEFAULT_INTERFACE_SETTINGS)]
         );
 
-        const wsId = workspaceRows[0].id;
-
-        // Auto-initialize interface settings for new user
+        const wsId = workspaceRows[0].id        // Auto-initialize interface settings for new user
         await sql.query(
-          `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts)
-           VALUES ($1, $2, $3, $4, $5)
+          `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, active_mode, dashboard_layout, sidebar_preferences, custom_shortcuts, mode_preferences)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
            ON CONFLICT (user_id) DO NOTHING;`,
           [
             wsId,
             user.id,
+            DEFAULT_INTERFACE_SETTINGS.active_mode,
             JSON.stringify(DEFAULT_INTERFACE_SETTINGS.dashboard_layout),
             JSON.stringify(DEFAULT_INTERFACE_SETTINGS.sidebar_preferences),
             JSON.stringify(DEFAULT_INTERFACE_SETTINGS.custom_shortcuts),
+            JSON.stringify(DEFAULT_INTERFACE_SETTINGS.mode_preferences),
           ]
         );
 
         const starterPages = [
           {
             title: 'Welcome to Orbyt',
-            content: 'Welcome to your private Orbyt workspace. Orbyt helps you manage pages, notes, and workflows across Study, Build, Focus, and Personal modes.',
+            content: 'Welcome to your private Orbyt workspace. Orbyt helps you manage pages, notes, and workflows across Personal, Work, Study, and Projects modes.',
             icon: '🪐',
             mode: 'Personal',
             pinned: true,
@@ -470,35 +520,22 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
               { type: 'paragraph', content: 'Orbyt is your private content engine designed for deep work, structured systems, and personalized interface building.' },
               { type: 'checklist', content: 'Explore personal dashboard widget builder', properties: { checked: true } },
               { type: 'checklist', content: 'Customize sidebar visibility and section order', properties: { checked: false } },
-              { type: 'checklist', content: 'Use the block editor to create headings, checklists, and code', properties: { checked: false } },
+              { type: 'checklist', content: 'Switch between Personal, Work, Study, and Projects modes', properties: { checked: false } },
               { type: 'checklist', content: 'Pin essential pages to your sidebar and dashboard', properties: { checked: false } },
             ],
           },
           {
-            title: 'Project Roadmap & Ideas',
-            content: 'Define architecture, systems design, and technical milestones here.',
-            icon: '🛠️',
-            mode: 'Build',
+            title: 'Operations & Sprint Goals',
+            content: 'Track work priorities, deliverables, meetings, and team initiatives.',
+            icon: '💼',
+            mode: 'Work',
             pinned: true,
             blocks: [
-              { type: 'heading', content: 'System Architecture & Goals', properties: { level: 1 } },
-              { type: 'paragraph', content: 'Define technical milestones, schemas, and subsystem boundaries.' },
-              { type: 'checklist', content: 'Finalize personal interface builder schemas', properties: { checked: true } },
-              { type: 'checklist', content: 'Configure widget registry with clean isolation', properties: { checked: false } },
-              { type: 'code', content: '// Core engine configuration\nexport const config = {\n  persist: true,\n  autosave: true,\n  interfaceBuilder: true,\n};', properties: { language: 'typescript' } },
-            ],
-          },
-          {
-            title: 'Deep Work Session Notes',
-            content: 'Use this page for distraction-free execution and focus milestones.',
-            icon: '🎯',
-            mode: 'Focus',
-            pinned: false,
-            blocks: [
-              { type: 'heading', content: 'Focus Milestones', properties: { level: 1 } },
-              { type: 'paragraph', content: 'Use this page for distraction-free execution.' },
-              { type: 'checklist', content: 'Clear browser tabs and silence notifications', properties: { checked: true } },
-              { type: 'checklist', content: 'Timebox 90-minute sprint block', properties: { checked: false } },
+              { type: 'heading', content: 'Weekly Priorities & Objectives', properties: { level: 1 } },
+              { type: 'paragraph', content: 'Manage professional deliverables, sprint milestones, and meeting syncs.' },
+              { type: 'checklist', content: 'Review sprint backlog and current deliverables', properties: { checked: true } },
+              { type: 'checklist', content: 'Align team priorities for the upcoming cycle', properties: { checked: false } },
+              { type: 'code', content: '// Sprint deployment configuration\nconst release = {\n  version: "4.0.0",\n  mode: "Work",\n  status: "ready"\n};', properties: { language: 'typescript' } },
             ],
           },
           {
@@ -510,6 +547,20 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
             blocks: [
               { type: 'heading', content: 'Research Repository', properties: { level: 1 } },
               { type: 'paragraph', content: 'Capture literature notes, study materials, and technical references.' },
+              { type: 'checklist', content: 'Synthesize research papers on distributed systems', properties: { checked: false } },
+            ],
+          },
+          {
+            title: 'System Architecture & Roadmaps',
+            content: 'Define architecture, systems design, and technical milestones here.',
+            icon: '🛠️',
+            mode: 'Projects',
+            pinned: true,
+            blocks: [
+              { type: 'heading', content: 'System Architecture & Goals', properties: { level: 1 } },
+              { type: 'paragraph', content: 'Define technical milestones, schemas, and subsystem boundaries.' },
+              { type: 'checklist', content: 'Finalize personal interface builder schemas', properties: { checked: true } },
+              { type: 'checklist', content: 'Configure widget registry with clean isolation', properties: { checked: false } },
             ],
           },
         ];
@@ -565,11 +616,46 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
     }
 
     // ----------------------------------------------------
+    // PATCH /api/workspace/mode: Quick active mode persistence
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/mode' && req.method === 'PATCH') {
+      const bodyStr = await readBody(req);
+      const { active_mode } = JSON.parse(bodyStr || '{}');
+
+      if (!active_mode || typeof active_mode !== 'string' || !active_mode.trim()) {
+        sendJson(res, 400, { ok: false, error: 'A valid active_mode is required' });
+        return true;
+      }
+
+      const trimmedMode = active_mode.trim().slice(0, 50);
+
+      const wsRows = await sql.query(`SELECT id FROM public.workspaces WHERE user_id = $1 LIMIT 1;`, [user.id]);
+      if (!wsRows || wsRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Workspace not found' });
+        return true;
+      }
+      const wsId = wsRows[0].id;
+
+      const updated = await sql.query(
+        `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, active_mode, updated_at)
+         VALUES ($1, $2, $3, NOW())
+         ON CONFLICT (user_id) DO UPDATE
+         SET active_mode = EXCLUDED.active_mode,
+             updated_at = NOW()
+         RETURNING id, workspace_id, user_id, active_mode, updated_at;`,
+        [wsId, user.id, trimmedMode]
+      );
+
+      sendJson(res, 200, { ok: true, active_mode: updated[0].active_mode });
+      return true;
+    }
+
+    // ----------------------------------------------------
     // GET /api/workspace/interface: Fetch user's interface builder settings
     // ----------------------------------------------------
     if (pathname === '/api/workspace/interface' && req.method === 'GET') {
       let rows = await sql.query(
-        `SELECT id, workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at
+        `SELECT id, workspace_id, user_id, active_mode, dashboard_layout, sidebar_preferences, custom_shortcuts, mode_preferences, updated_at
          FROM public.workspace_interface_settings
          WHERE user_id = $1
          LIMIT 1;`,
@@ -583,26 +669,30 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
 
         if (wsId) {
           rows = await sql.query(
-            `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts)
-             VALUES ($1, $2, $3, $4, $5)
+            `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, active_mode, dashboard_layout, sidebar_preferences, custom_shortcuts, mode_preferences)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (user_id) DO UPDATE
              SET updated_at = NOW()
-             RETURNING id, workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at;`,
+             RETURNING id, workspace_id, user_id, active_mode, dashboard_layout, sidebar_preferences, custom_shortcuts, mode_preferences, updated_at;`,
             [
               wsId,
               user.id,
+              DEFAULT_INTERFACE_SETTINGS.active_mode,
               JSON.stringify(DEFAULT_INTERFACE_SETTINGS.dashboard_layout),
               JSON.stringify(DEFAULT_INTERFACE_SETTINGS.sidebar_preferences),
               JSON.stringify(DEFAULT_INTERFACE_SETTINGS.custom_shortcuts),
+              JSON.stringify(DEFAULT_INTERFACE_SETTINGS.mode_preferences),
             ]
           );
         }
       }
 
       const settings = rows && rows.length > 0 ? rows[0] : {
+        active_mode: DEFAULT_INTERFACE_SETTINGS.active_mode,
         dashboard_layout: DEFAULT_INTERFACE_SETTINGS.dashboard_layout,
         sidebar_preferences: DEFAULT_INTERFACE_SETTINGS.sidebar_preferences,
         custom_shortcuts: DEFAULT_INTERFACE_SETTINGS.custom_shortcuts,
+        mode_preferences: DEFAULT_INTERFACE_SETTINGS.mode_preferences,
       };
 
       sendJson(res, 200, { ok: true, settings });
@@ -614,7 +704,7 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
     // ----------------------------------------------------
     if (pathname === '/api/workspace/interface' && req.method === 'PUT') {
       const bodyStr = await readBody(req);
-      const { dashboard_layout, sidebar_preferences, custom_shortcuts } = JSON.parse(bodyStr || '{}');
+      const { active_mode, dashboard_layout, sidebar_preferences, custom_shortcuts, mode_preferences, mode } = JSON.parse(bodyStr || '{}');
 
       const wsRows = await sql.query(`SELECT id FROM public.workspaces WHERE user_id = $1 LIMIT 1;`, [user.id]);
       if (!wsRows || wsRows.length === 0) {
@@ -623,33 +713,73 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       }
       const wsId = wsRows[0].id;
 
+      // Fetch existing row to merge mode-specific preferences safely
+      const existingRows = await sql.query(
+        `SELECT active_mode, dashboard_layout, sidebar_preferences, custom_shortcuts, mode_preferences
+         FROM public.workspace_interface_settings
+         WHERE user_id = $1
+         LIMIT 1;`,
+        [user.id]
+      );
+      const existing = existingRows && existingRows.length > 0 ? existingRows[0] : {};
+
+      const safeActiveMode = active_mode && typeof active_mode === 'string' && active_mode.trim()
+        ? active_mode.trim().slice(0, 50)
+        : (existing.active_mode || DEFAULT_INTERFACE_SETTINGS.active_mode);
+
+      let mergedModePrefs = mode_preferences && typeof mode_preferences === 'object'
+        ? mode_preferences
+        : (existing.mode_preferences || {});
+
+      // If a specific mode was targeted in the request along with dashboard_layout or sidebar_preferences
+      if (mode && typeof mode === 'string' && mode.trim()) {
+        const targetMode = mode.trim();
+        const existingTargetModePrefs = mergedModePrefs[targetMode] || {};
+        mergedModePrefs = {
+          ...mergedModePrefs,
+          [targetMode]: {
+            ...existingTargetModePrefs,
+            ...(dashboard_layout ? { dashboard_layout } : {}),
+            ...(sidebar_preferences ? { sidebar_preferences } : {}),
+          },
+        };
+      }
+
       const safeDashboard = dashboard_layout && typeof dashboard_layout === 'object'
         ? dashboard_layout
-        : DEFAULT_INTERFACE_SETTINGS.dashboard_layout;
+        : (existing.dashboard_layout || DEFAULT_INTERFACE_SETTINGS.dashboard_layout);
       const safeSidebar = sidebar_preferences && typeof sidebar_preferences === 'object'
         ? sidebar_preferences
-        : DEFAULT_INTERFACE_SETTINGS.sidebar_preferences;
-      const safeShortcuts = Array.isArray(custom_shortcuts) ? custom_shortcuts : [];
+        : (existing.sidebar_preferences || DEFAULT_INTERFACE_SETTINGS.sidebar_preferences);
+      const safeShortcuts = Array.isArray(custom_shortcuts)
+        ? custom_shortcuts
+        : (existing.custom_shortcuts || []);
 
       const updated = await sql.query(
-        `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at)
-         VALUES ($1, $2, $3, $4, $5, NOW())
+        `INSERT INTO public.workspace_interface_settings (
+           workspace_id, user_id, active_mode, dashboard_layout, sidebar_preferences, custom_shortcuts, mode_preferences, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
          ON CONFLICT (user_id) DO UPDATE
-         SET dashboard_layout = EXCLUDED.dashboard_layout,
+         SET active_mode = EXCLUDED.active_mode,
+             dashboard_layout = EXCLUDED.dashboard_layout,
              sidebar_preferences = EXCLUDED.sidebar_preferences,
              custom_shortcuts = EXCLUDED.custom_shortcuts,
+             mode_preferences = EXCLUDED.mode_preferences,
              updated_at = NOW()
-         RETURNING id, workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at;`,
+         RETURNING id, workspace_id, user_id, active_mode, dashboard_layout, sidebar_preferences, custom_shortcuts, mode_preferences, updated_at;`,
         [
           wsId,
           user.id,
+          safeActiveMode,
           JSON.stringify(safeDashboard),
           JSON.stringify(safeSidebar),
           JSON.stringify(safeShortcuts),
+          JSON.stringify(mergedModePrefs),
         ]
       );
 
-      // Also sync to workspace.settings
+      // Also sync global dashboard/sidebar to workspace.settings
       await sql.query(
         `UPDATE public.workspaces
          SET settings = jsonb_set(
@@ -679,24 +809,47 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
         return true;
       }
       const wsId = wsRows[0].id;
+      const bodyStr = await readBody(req);
+      const { mode } = JSON.parse(bodyStr || '{}');
 
-      const resetRows = await sql.query(
-        `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at)
-         VALUES ($1, $2, $3, $4, $5, NOW())
-         ON CONFLICT (user_id) DO UPDATE
-         SET dashboard_layout = EXCLUDED.dashboard_layout,
-             sidebar_preferences = EXCLUDED.sidebar_preferences,
-             custom_shortcuts = EXCLUDED.custom_shortcuts,
-             updated_at = NOW()
-         RETURNING id, workspace_id, user_id, dashboard_layout, sidebar_preferences, custom_shortcuts, updated_at;`,
-        [
-          wsId,
-          user.id,
-          JSON.stringify(DEFAULT_INTERFACE_SETTINGS.dashboard_layout),
-          JSON.stringify(DEFAULT_INTERFACE_SETTINGS.sidebar_preferences),
-          JSON.stringify(DEFAULT_INTERFACE_SETTINGS.custom_shortcuts),
-        ]
-      );
+      let resetRows;
+      if (mode && typeof mode === 'string' && mode.trim()) {
+        // Reset only preferences for the specified mode
+        const existingRows = await sql.query(
+          `SELECT mode_preferences FROM public.workspace_interface_settings WHERE user_id = $1 LIMIT 1;`,
+          [user.id]
+        );
+        const currentPrefs = (existingRows && existingRows[0]?.mode_preferences) || {};
+        delete currentPrefs[mode.trim()];
+
+        resetRows = await sql.query(
+          `UPDATE public.workspace_interface_settings
+           SET mode_preferences = $1, updated_at = NOW()
+           WHERE user_id = $2
+           RETURNING id, workspace_id, user_id, active_mode, dashboard_layout, sidebar_preferences, custom_shortcuts, mode_preferences, updated_at;`,
+          [JSON.stringify(currentPrefs), user.id]
+        );
+      } else {
+        resetRows = await sql.query(
+          `INSERT INTO public.workspace_interface_settings (workspace_id, user_id, active_mode, dashboard_layout, sidebar_preferences, custom_shortcuts, mode_preferences, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb, NOW())
+           ON CONFLICT (user_id) DO UPDATE
+           SET dashboard_layout = EXCLUDED.dashboard_layout,
+               sidebar_preferences = EXCLUDED.sidebar_preferences,
+               custom_shortcuts = EXCLUDED.custom_shortcuts,
+               mode_preferences = '{}'::jsonb,
+               updated_at = NOW()
+           RETURNING id, workspace_id, user_id, active_mode, dashboard_layout, sidebar_preferences, custom_shortcuts, mode_preferences, updated_at;`,
+          [
+            wsId,
+            user.id,
+            DEFAULT_INTERFACE_SETTINGS.active_mode,
+            JSON.stringify(DEFAULT_INTERFACE_SETTINGS.dashboard_layout),
+            JSON.stringify(DEFAULT_INTERFACE_SETTINGS.sidebar_preferences),
+            JSON.stringify(DEFAULT_INTERFACE_SETTINGS.custom_shortcuts),
+          ]
+        );
+      }
 
       sendJson(res, 200, { ok: true, settings: resetRows[0] });
       return true;
@@ -716,9 +869,9 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       `;
       const queryParams = [user.id];
 
-      if (modeFilter && ['Study', 'Build', 'Focus', 'Personal'].includes(modeFilter)) {
+      if (modeFilter && typeof modeFilter === 'string' && modeFilter.trim()) {
         query += ` AND mode = $2`;
-        queryParams.push(modeFilter);
+        queryParams.push(modeFilter.trim());
       }
 
       query += ` ORDER BY created_at ASC;`;
@@ -831,7 +984,7 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       const safeDueDate = due_date && /^\d{4}-\d{2}-\d{2}$/.test(due_date)
         ? due_date
         : new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
-      const safeMode = ['Study', 'Build', 'Focus', 'Personal'].includes(mode) ? mode : 'Personal';
+      const safeMode = (mode && typeof mode === 'string' && mode.trim()) ? mode.trim().slice(0, 50) : 'Personal';
 
       const created = await sql.query(
         `INSERT INTO public.workspace_deadlines (workspace_id, user_id, title, due_date, mode, status)
@@ -872,7 +1025,7 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
           title !== undefined ? title.trim() : null,
           due_date !== undefined ? due_date : null,
           status !== undefined ? status : null,
-          mode !== undefined ? mode : null,
+          mode !== undefined && typeof mode === 'string' && mode.trim() ? mode.trim().slice(0, 50) : null,
           id,
           user.id,
         ]
@@ -918,7 +1071,7 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
 
       const trimmedTitle = (title || '').trim() || 'Untitled Page';
       const safeIcon = (icon || '📄').slice(0, 4);
-      const safeMode = ['Study', 'Build', 'Focus', 'Personal'].includes(mode) ? mode : 'Personal';
+      const safeMode = (mode && typeof mode === 'string' && mode.trim()) ? mode.trim().slice(0, 50) : 'Personal';
 
       let targetParentId = null;
       if (parent_page_id) {
@@ -1312,7 +1465,7 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
           title !== undefined ? title : null,
           content !== undefined ? content : null,
           icon !== undefined ? icon : null,
-          mode !== undefined ? mode : null,
+          mode !== undefined && typeof mode === 'string' && mode.trim() ? mode.trim().slice(0, 50) : null,
           updateParent,
           targetParentId,
           pinned !== undefined ? !!pinned : null,

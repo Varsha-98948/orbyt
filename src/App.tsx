@@ -16,6 +16,7 @@ import {
   fetchInterfaceSettings,
   saveInterfaceSettings,
   resetInterfaceSettings,
+  updateActiveMode,
   togglePagePinned,
   fetchWorkspaceTasks,
   toggleWorkspaceTask,
@@ -38,10 +39,10 @@ import './App.css'
 type NavSection = 'home' | 'pages' | 'automations' | 'settings'
 
 const MODES: { id: OrbytMode; label: string; icon: string; description: string; color: string }[] = [
-  { id: 'Personal', label: 'Personal', icon: '🪐', description: 'Personal reflections, ideas & daily notes', color: '#8b5cf6' },
+  { id: 'Work', label: 'Work', icon: '💼', description: 'Professional tasks, deliverables & team priorities', color: '#38bdf8' },
+  { id: 'Personal', label: 'Personal', icon: '🪐', description: 'Personal reflections, ideas & daily notes', color: '#a855f7' },
   { id: 'Study', label: 'Study', icon: '📚', description: 'Research, literature notes & knowledge base', color: '#3b82f6' },
-  { id: 'Build', label: 'Build', icon: '🛠️', description: 'Systems architecture, design & project planning', color: '#00e599' },
-  { id: 'Focus', label: 'Focus', icon: '🎯', description: 'Deep work sessions, milestones & priority execution', color: '#f59e0b' },
+  { id: 'Projects', label: 'Projects', icon: '🛠️', description: 'Systems architecture, design & technical roadmaps', color: '#10b981' },
 ]
 
 const AVAILABLE_ICONS = ['📄', '🪐', '🛠️', '🎯', '📚', '💡', '⚡', '📝', '🚀', '🧪', '🔖', '🗂️']
@@ -117,6 +118,9 @@ export default function App() {
         try {
           const ifSettings = await fetchInterfaceSettings(token)
           setInterfaceSettings(ifSettings)
+          if (ifSettings?.active_mode) {
+            setActiveMode(ifSettings.active_mode)
+          }
         } catch (e) {
           console.warn('Interface settings load fallback:', e)
         }
@@ -381,12 +385,48 @@ export default function App() {
     }
   }
 
-  // Phase 3: Dashboard Layout Customization & Persistence
+  // Phase 4: Mode Switching with instant UI and server persistence
+  const handleModeSwitch = (newMode: OrbytMode) => {
+    if (activeMode === newMode) return
+
+    // Prevent stale content from previous mode from remaining open
+    if (selectedPage && selectedPage.mode !== newMode) {
+      setSelectedPage(null)
+    }
+
+    setActiveMode(newMode)
+
+    // Persist to Neon Postgres
+    updateActiveMode(newMode, sessionToken || undefined).catch((err) => {
+      console.warn('Failed to persist active mode to server:', err)
+    })
+  }
+
+  // Select page and sync active mode if navigating across modes (e.g. from pinned shortcuts)
+  const handleSelectPageWithModeSync = (page: WorkspacePage) => {
+    if (page.mode && page.mode !== activeMode) {
+      setActiveMode(page.mode)
+      updateActiveMode(page.mode, sessionToken || undefined).catch((err) => {
+        console.warn('Failed to persist active mode:', err)
+      })
+    }
+    setSelectedPage(page)
+  }
+
+  // Phase 4: Mode-specific Dashboard Layout Customization & Persistence
   const handleUpdateDashboardLayout = (newLayout: DashboardLayout) => {
     if (!interfaceSettings) return
+    const currentModePrefs = interfaceSettings.mode_preferences || {}
+    const updatedModePrefs = {
+      ...currentModePrefs,
+      [activeMode]: {
+        ...currentModePrefs[activeMode],
+        dashboard_layout: newLayout,
+      },
+    }
     const updatedSettings: InterfaceSettings = {
       ...interfaceSettings,
-      dashboard_layout: newLayout,
+      mode_preferences: updatedModePrefs,
     }
     setInterfaceSettings(updatedSettings)
     setLayoutSaveStatus('saving')
@@ -395,46 +435,62 @@ export default function App() {
     layoutSaveDebounceRef.current = setTimeout(async () => {
       try {
         await saveInterfaceSettings(
-          { dashboard_layout: newLayout },
+          {
+            mode: activeMode,
+            dashboard_layout: newLayout,
+            mode_preferences: updatedModePrefs,
+          },
           sessionToken || undefined
         )
         setLayoutSaveStatus('saved')
       } catch (err) {
-        console.error('Failed to save dashboard layout:', err)
+        console.error('Failed to save dashboard layout for mode:', activeMode, err)
         setLayoutSaveStatus('error')
       }
     }, 700)
   }
 
-  // Phase 3: Reset Dashboard Layout
+  // Phase 4: Reset Dashboard Layout for active mode
   const handleResetDashboardLayout = async () => {
     try {
       setLayoutSaveStatus('saving')
-      const reset = await resetInterfaceSettings(sessionToken || undefined)
+      const reset = await resetInterfaceSettings(activeMode, sessionToken || undefined)
       setInterfaceSettings(reset)
       setLayoutSaveStatus('saved')
     } catch (err) {
-      console.error('Failed to reset dashboard layout:', err)
+      console.error('Failed to reset dashboard layout for mode:', activeMode, err)
       setLayoutSaveStatus('error')
     }
   }
 
-  // Phase 3: Sidebar Preferences Customization & Persistence
+  // Phase 4: Mode-specific Sidebar Preferences Customization & Persistence
   const handleUpdateSidebarPreferences = (newPrefs: SidebarPreferences) => {
     if (!interfaceSettings) return
+    const currentModePrefs = interfaceSettings.mode_preferences || {}
+    const updatedModePrefs = {
+      ...currentModePrefs,
+      [activeMode]: {
+        ...currentModePrefs[activeMode],
+        sidebar_preferences: newPrefs,
+      },
+    }
     const updatedSettings: InterfaceSettings = {
       ...interfaceSettings,
-      sidebar_preferences: newPrefs,
+      mode_preferences: updatedModePrefs,
     }
     setInterfaceSettings(updatedSettings)
 
     saveInterfaceSettings(
-      { sidebar_preferences: newPrefs },
+      {
+        mode: activeMode,
+        sidebar_preferences: newPrefs,
+        mode_preferences: updatedModePrefs,
+      },
       sessionToken || undefined
-    ).catch((err) => console.error('Failed to save sidebar preferences:', err))
+    ).catch((err) => console.error('Failed to save sidebar preferences for mode:', activeMode, err))
   }
 
-  // Phase 3: Reset Sidebar Preferences
+  // Phase 4: Reset Sidebar Preferences for active mode
   const handleResetSidebarPreferences = async () => {
     if (!interfaceSettings) return
     const defaultPrefs: SidebarPreferences = {
@@ -544,14 +600,35 @@ export default function App() {
 
   const currentModeInfo = MODES.find((m) => m.id === activeMode) || MODES[0]
 
-  // Resolved sidebar sections based on user preferences
+  // Phase 4: Resolved dashboard layout for the active mode (falling back to global defaults)
+  const currentDashboardLayout = useMemo<DashboardLayout>(() => {
+    const modePref = interfaceSettings?.mode_preferences?.[activeMode]?.dashboard_layout
+    if (modePref && Array.isArray(modePref.widgets)) {
+      return modePref
+    }
+    return interfaceSettings?.dashboard_layout || {
+      widgets: [
+        { id: 'w-recent-pages', type: 'recent_pages', title: 'Recent Pages', enabled: true, settings: { limit: 6, mode: activeMode } },
+        { id: 'w-pinned-pages', type: 'pinned_pages', title: 'Pinned Pages', enabled: true, settings: { limit: 6 } },
+        { id: 'w-tasks', type: 'tasks', title: 'Active Workspace Tasks', enabled: true, settings: { showCompleted: true } },
+        { id: 'w-shortcuts', type: 'project_shortcuts', title: 'Project Shortcuts', enabled: true, settings: {} },
+        { id: 'w-deadlines', type: 'deadlines', title: 'Target Milestones', enabled: true, settings: {} },
+      ],
+    }
+  }, [interfaceSettings, activeMode])
+
+  // Phase 4: Resolved sidebar sections for the active mode (falling back to global defaults)
   const sidebarSections = useMemo(() => {
+    const modePref = interfaceSettings?.mode_preferences?.[activeMode]?.sidebar_preferences
+    if (modePref && Array.isArray(modePref.sections) && modePref.sections.length > 0) {
+      return modePref.sections
+    }
     const configured = interfaceSettings?.sidebar_preferences?.sections
     if (configured && configured.length > 0) {
       return configured
     }
     return DEFAULT_SIDEBAR_SECTIONS
-  }, [interfaceSettings])
+  }, [interfaceSettings, activeMode])
 
   if (sessionLoading) {
     return (
@@ -584,7 +661,7 @@ export default function App() {
               <span className="mini-planet" />
             </div>
             <span className="brand-name">Orbyt</span>
-            <span className="phase-pill">Phase 3: Interface Builder</span>
+            <span className="phase-pill">Phase 4: Modes</span>
           </div>
 
           <div className="workspace-badge" title="Persistent user workspace in Neon Postgres">
@@ -603,11 +680,14 @@ export default function App() {
               style={{
                 borderColor: activeMode === mode.id ? mode.color : 'transparent',
               }}
-              onClick={() => setActiveMode(mode.id)}
+              onClick={() => handleModeSwitch(mode.id)}
               title={mode.description}
             >
               <span className="mode-icon">{mode.icon}</span>
               <span className="mode-label">{mode.label}</span>
+              {activeMode === mode.id && (
+                <span className="active-mode-indicator" style={{ backgroundColor: mode.color }} />
+              )}
             </button>
           ))}
         </div>
@@ -684,10 +764,11 @@ export default function App() {
                         <div
                           key={page.id}
                           className={`sidebar-pinned-chip ${selectedPage?.id === page.id ? 'active' : ''}`}
-                          onClick={() => setSelectedPage(page)}
+                          onClick={() => handleSelectPageWithModeSync(page)}
                         >
                           <span className="chip-icon">{page.icon}</span>
                           <span className="chip-label">{page.title}</span>
+                          <span className="chip-mode-badge">{page.mode}</span>
                         </div>
                       ))}
                     </div>
@@ -709,7 +790,7 @@ export default function App() {
                           setNewPageParentId(null)
                           setShowNewPageModal(true)
                         }}
-                        title="Create top-level page in this mode"
+                        title={`Create top-level page in ${currentModeInfo.label} mode`}
                       >
                         +
                       </button>
@@ -719,7 +800,19 @@ export default function App() {
                       {loadingPages ? (
                         <p className="sidebar-loading-text">Loading pages...</p>
                       ) : modeFilteredPages.length === 0 ? (
-                        <p className="sidebar-empty-text">No pages in {currentModeInfo.label} mode.</p>
+                        <div className="sidebar-mode-empty">
+                          <p className="sidebar-empty-text">No pages in {currentModeInfo.label} yet.</p>
+                          <button
+                            type="button"
+                            className="sidebar-empty-create-btn"
+                            onClick={() => {
+                              setNewPageParentId(null)
+                              setShowNewPageModal(true)
+                            }}
+                          >
+                            + Create First Page
+                          </button>
+                        </div>
                       ) : (
                         <PageTreeView
                           pages={modeFilteredPages}
@@ -813,7 +906,7 @@ export default function App() {
                 <div className="welcome-text">
                   <h1>Welcome to Orbyt, {user.name} 👋</h1>
                   <p>
-                    Phase 3 Personal Interface Builder active. Configure your dashboard widgets and sidebar below.
+                    Phase 4 Modes active. Seamlessly organize deep work across Work, Personal, Study, and Projects.
                   </p>
                 </div>
                 <button
@@ -841,23 +934,13 @@ export default function App() {
 
               {/* Configurable Widgets Dashboard */}
               <DashboardBuilder
-                layout={
-                  interfaceSettings?.dashboard_layout || {
-                    widgets: [
-                      { id: 'w-recent-pages', type: 'recent_pages', title: 'Recent Pages', enabled: true, settings: { limit: 6 } },
-                      { id: 'w-pinned-pages', type: 'pinned_pages', title: 'Pinned Pages', enabled: true, settings: { limit: 6 } },
-                      { id: 'w-tasks', type: 'tasks', title: 'Active Workspace Tasks', enabled: true, settings: { showCompleted: true } },
-                      { id: 'w-shortcuts', type: 'project_shortcuts', title: 'Project Shortcuts', enabled: true, settings: {} },
-                      { id: 'w-deadlines', type: 'deadlines', title: 'Target Milestones', enabled: true, settings: {} },
-                    ],
-                  }
-                }
+                layout={currentDashboardLayout}
                 pages={pages}
                 tasks={tasks}
                 deadlines={deadlines}
                 activeMode={activeMode}
                 accentColor={currentModeInfo.color}
-                onSelectPage={(p) => setSelectedPage(p)}
+                onSelectPage={(p) => handleSelectPageWithModeSync(p)}
                 onTogglePin={handleTogglePin}
                 onToggleTask={handleToggleTask}
                 onAddDeadline={handleAddDeadline}
@@ -894,50 +977,37 @@ export default function App() {
 
               {/* Mode filter pills */}
               <div className="mode-filter-pills">
-                <button
-                  type="button"
-                  className={`pill-btn ${activeMode === 'Personal' ? 'active' : ''}`}
-                  onClick={() => setActiveMode('Personal')}
-                >
-                  🪐 Personal ({pages.filter((p) => p.mode === 'Personal').length})
-                </button>
-                <button
-                  type="button"
-                  className={`pill-btn ${activeMode === 'Study' ? 'active' : ''}`}
-                  onClick={() => setActiveMode('Study')}
-                >
-                  📚 Study ({pages.filter((p) => p.mode === 'Study').length})
-                </button>
-                <button
-                  type="button"
-                  className={`pill-btn ${activeMode === 'Build' ? 'active' : ''}`}
-                  onClick={() => setActiveMode('Build')}
-                >
-                  🛠️ Build ({pages.filter((p) => p.mode === 'Build').length})
-                </button>
-                <button
-                  type="button"
-                  className={`pill-btn ${activeMode === 'Focus' ? 'active' : ''}`}
-                  onClick={() => setActiveMode('Focus')}
-                >
-                  🎯 Focus ({pages.filter((p) => p.mode === 'Focus').length})
-                </button>
+                {MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`pill-btn ${activeMode === m.id ? 'active' : ''}`}
+                    style={{
+                      borderColor: activeMode === m.id ? m.color : undefined,
+                    }}
+                    onClick={() => handleModeSwitch(m.id)}
+                  >
+                    {m.icon} {m.label} ({pages.filter((p) => p.mode === m.id).length})
+                  </button>
+                ))}
               </div>
 
               {modeFilteredPages.length === 0 ? (
-                <div className="empty-pages-card">
+                <div className="empty-pages-card" style={{ borderTop: `3px solid ${currentModeInfo.color}` }}>
                   <span className="empty-icon">{currentModeInfo.icon}</span>
-                  <h3>No {currentModeInfo.label} pages found</h3>
-                  <p>Click below to create a page for this mode.</p>
+                  <h3>No {currentModeInfo.label} pages yet</h3>
+                  <p className="empty-mode-desc">{currentModeInfo.description}</p>
+                  <p>Click below to create the first page for this mode.</p>
                   <button
                     type="button"
                     className="primary-btn"
+                    style={{ backgroundColor: currentModeInfo.color, borderColor: currentModeInfo.color }}
                     onClick={() => {
                       setNewPageParentId(null)
                       setShowNewPageModal(true)
                     }}
                   >
-                    + Create {currentModeInfo.label} Page
+                    + Create First {currentModeInfo.label} Page
                   </button>
                 </div>
               ) : (
@@ -1161,17 +1231,27 @@ export default function App() {
               <div className="settings-grid">
                 {/* Interface Settings Card */}
                 <div className="settings-card">
-                  <h3>Personal Interface Builder</h3>
+                  <h3>Modes & Interface Settings</h3>
+                  <div className="setting-row">
+                    <span className="setting-label">Active Mode</span>
+                    <span className="setting-value" style={{ color: currentModeInfo.color, fontWeight: 600 }}>
+                      {currentModeInfo.icon} {currentModeInfo.label}
+                    </span>
+                  </div>
+                  <div className="setting-row">
+                    <span className="setting-label">Supported Modes</span>
+                    <span className="setting-value">Work, Personal, Study, Projects</span>
+                  </div>
                   <div className="setting-row">
                     <span className="setting-label">Dashboard Widgets</span>
                     <span className="setting-value">
-                      {interfaceSettings?.dashboard_layout?.widgets?.filter((w) => w.enabled)?.length || 5} active
+                      {currentDashboardLayout.widgets?.filter((w) => w.enabled)?.length || 5} active in {currentModeInfo.label}
                     </span>
                   </div>
                   <div className="setting-row">
                     <span className="setting-label">Sidebar Sections</span>
                     <span className="setting-value">
-                      {sidebarSections.filter((s) => s.visible).length} visible
+                      {sidebarSections.filter((s) => s.visible).length} visible in {currentModeInfo.label}
                     </span>
                   </div>
                   <div className="setting-row">
@@ -1184,14 +1264,14 @@ export default function App() {
                       className="primary-btn"
                       onClick={() => setShowSidebarCustomizer(true)}
                     >
-                      Customize Sidebar Layout
+                      Customize {currentModeInfo.label} Sidebar
                     </button>
                     <button
                       type="button"
                       className="secondary-btn"
                       onClick={handleResetDashboardLayout}
                     >
-                      Reset Dashboard Widgets
+                      Reset {currentModeInfo.label} Dashboard
                     </button>
                   </div>
                 </div>
@@ -1244,7 +1324,7 @@ export default function App() {
                   </div>
                   <div className="setting-row">
                     <span className="setting-label">Phase Status</span>
-                    <span className="setting-value status-online">Phase 3: Personal Interface Builder</span>
+                    <span className="setting-value status-online">Phase 4: Modes</span>
                   </div>
                 </div>
               </div>
@@ -1257,6 +1337,8 @@ export default function App() {
       {showSidebarCustomizer && (
         <SidebarCustomizerModal
           preferences={{ sections: sidebarSections }}
+          modeName={currentModeInfo.label}
+          modeColor={currentModeInfo.color}
           onUpdatePreferences={handleUpdateSidebarPreferences}
           onResetPreferences={handleResetSidebarPreferences}
           onClose={() => setShowSidebarCustomizer(false)}

@@ -119,6 +119,7 @@
   font-weight: 500;
   cursor: pointer;
   transition: all 0.2s ease;
+  position: relative;
 }
 
 .mode-btn:hover {
@@ -130,6 +131,83 @@
   background: var(--bg-main);
   color: var(--text-main);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.active-mode-indicator {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-left: 2px;
+  display: inline-block;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.chip-mode-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  margin-left: auto;
+  font-weight: 500;
+}
+
+.sidebar-mode-empty {
+  padding: 12px 8px;
+  text-align: center;
+}
+
+.sidebar-empty-create-btn {
+  margin-top: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px dashed var(--border);
+  color: var(--text-main);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+  width: 100%;
+}
+
+.sidebar-empty-create-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--neon-green);
+}
+
+.empty-mode-desc {
+  font-size: 14px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.modal-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mode-indicator-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border: 1px solid;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.dashboard-label-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dashboard-mode-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border: 1px solid;
+  border-radius: 12px;
 }
 
 .header-right {
