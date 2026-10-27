@@ -9,6 +9,7 @@ export interface NavbarProps {
   onGoHome: () => void
   onOpenSettings: () => void
   onOpenAssistant: (autoListen?: boolean) => void
+  onOpenAnalytics?: () => void
   onOpenSearch: () => void
   onNewPage: () => void
 }
@@ -29,6 +30,7 @@ export function Navbar({
   onGoHome,
   onOpenSettings,
   onOpenAssistant,
+  onOpenAnalytics,
   onOpenSearch,
   onNewPage,
 }: NavbarProps) {
@@ -97,6 +99,18 @@ export function Navbar({
           </span>
           <kbd>Alt+L</kbd>
         </button>
+
+        {onOpenAnalytics && (
+          <button
+            type="button"
+            className="quick-analytics-trigger-btn"
+            onClick={onOpenAnalytics}
+            title="Workspace Analytics & Velocity (Ctrl+Shift+A)"
+          >
+            <span>📊</span>
+            <span className="analytics-btn-label">Analytics</span>
+          </button>
+        )}
 
         <button
           type="button"

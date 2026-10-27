@@ -1129,107 +1129,6 @@ export default function App() {
 
   return (
     <div className="orbyt-shell">
-      {/* Top Header */}
-      <header className="orbyt-header">
-        <div className="header-left">
-          <div className="orbyt-brand">
-            <div className="mini-orbit">
-              <span className="mini-planet" />
-            </div>
-            <span className="brand-name">Orbyt</span>
-            <span className="phase-pill">Phase 5: Command System</span>
-          </div>
-
-          <div className="workspace-badge" title="Persistent user workspace in Neon Postgres">
-            <span className="ws-dot" />
-            <span className="ws-name">{workspace?.name || 'Personal Workspace'}</span>
-          </div>
-        </div>
-
-        {/* Mode Selector */}
-        <div className="mode-selector-bar">
-          {MODES.map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              className={`mode-btn ${activeMode === mode.id ? 'active' : ''}`}
-              style={{
-                borderColor: activeMode === mode.id ? mode.color : 'transparent',
-              }}
-              onClick={() => actionRegistry.execute(`mode:switch-${mode.id.toLowerCase()}`, actionContext)}
-              title={`${mode.description} (Alt+${MODES.indexOf(mode) + 1})`}
-            >
-              <span className="mode-icon">{mode.icon}</span>
-              <span className="mode-label">{mode.label}</span>
-              {activeMode === mode.id && (
-                <span className="active-mode-indicator" style={{ backgroundColor: mode.color }} />
-              )}
-            </button>
-          ))}
-        </div>
-
-        <div className="header-right">
-          <button
-            type="button"
-            className="quick-assistant-trigger-btn"
-            onClick={() => {
-              setAssistantInitialPrompt('')
-              setAssistantAutoListen(false)
-              setShowAssistantModal(true)
-            }}
-            title="Ask Orbyt with Natural Language or Voice (Alt+L)"
-          >
-            <span>✨</span>
-            <span className="assistant-btn-label">Ask Orbyt</span>
-            <span
-              className="assistant-header-mic-chip"
-              onClick={(e) => {
-                e.stopPropagation()
-                setAssistantInitialPrompt('')
-                setAssistantAutoListen(true)
-                setShowAssistantModal(true)
-              }}
-              title="Speak a voice command with microphone"
-            >
-              🎙️
-            </span>
-            <kbd>Alt+L</kbd>
-          </button>
-
-          <button
-            type="button"
-            className="quick-analytics-trigger-btn"
-            onClick={() => setShowAnalyticsModal(true)}
-            title="Workspace Analytics & Velocity (Ctrl+Shift+A)"
-          >
-            <span>📊</span>
-            <span className="analytics-btn-label">Analytics</span>
-          </button>
-
-          <button
-            type="button"
-            className="quick-search-trigger-btn"
-            onClick={() => actionRegistry.execute('nav:search-pages', actionContext)}
-            title="Search workspace or run commands (Ctrl+K)"
-          >
-            <span>🔍</span>
-            <span>Search or jump to...</span>
-            <kbd>Ctrl+K</kbd>
-          </button>
-
-          <button
-            type="button"
-            className="quick-add-btn"
-            onClick={() => actionRegistry.execute('page:create', actionContext)}
-            title="Create page in active mode (Alt+N)"
-          >
-            + New Page
-          </button>
-          <div className="user-profile-menu">
-            <span className="user-avatar">{user.name.charAt(0).toUpperCase()}</span>
-          </div>
-        </div>
-      </header>
       {/* Common Navbar across all views */}
       <Navbar
         activeMode={activeMode}
@@ -1250,6 +1149,7 @@ export default function App() {
           setAssistantAutoListen(!!autoListen)
           setShowAssistantModal(true)
         }}
+        onOpenAnalytics={() => setShowAnalyticsModal(true)}
         onOpenSearch={() => actionRegistry.execute('nav:search-pages', actionContext)}
         onNewPage={() => actionRegistry.execute('page:create', actionContext)}
       />
