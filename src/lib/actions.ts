@@ -44,6 +44,10 @@ export interface ActionContext {
   deletePage?: (pageId: string) => Promise<void>
   deleteDeadline?: (deadlineId: string) => Promise<void>
   createDeadline?: (title: string, dueDate: string, mode?: OrbytMode) => Promise<void>
+  // Phase 9 Advanced Capabilities
+  openAnalyticsModal?: () => void
+  openRevisionsModal?: () => void
+  openBacklinksDrawer?: () => void
 }
 
 export interface ActionDefinition {
@@ -427,6 +431,62 @@ export class ActionRegistry {
           ctx.openAssistantModal(undefined, true)
         } else {
           ctx.notify?.('Voice command requires the Natural Language Assistant', 'info')
+        }
+      },
+    })
+
+    // Phase 9: Advanced Capabilities Actions
+    this.register({
+      id: 'workspace:view-analytics',
+      label: 'Workspace Analytics & Insights',
+      description: 'Review productivity velocity, mode balance, checklist progress, and automation success',
+      category: 'view',
+      shortcut: 'Ctrl+Shift+A',
+      icon: '📊',
+      keywords: ['analytics', 'metrics', 'stats', 'velocity', 'productivity', 'momentum', 'charts', 'report'],
+      run: (ctx) => {
+        ctx.closeCommandPalette()
+        if (ctx.openAnalyticsModal) {
+          ctx.openAnalyticsModal()
+        } else {
+          ctx.notify?.('Opening Workspace Analytics...', 'info')
+        }
+      },
+    })
+
+    this.register({
+      id: 'page:view-history',
+      label: 'Page Revision History',
+      description: 'Inspect past versions and snapshot checkpoints, with one-click restore',
+      category: 'page',
+      shortcut: 'Ctrl+Shift+H',
+      icon: '⏱️',
+      keywords: ['history', 'revisions', 'restore', 'versions', 'snapshots', 'backups', 'previous'],
+      isAvailable: (ctx) => Boolean(ctx.selectedPage),
+      run: (ctx) => {
+        ctx.closeCommandPalette()
+        if (ctx.openRevisionsModal) {
+          ctx.openRevisionsModal()
+        } else {
+          ctx.notify?.('Select a page to view revision history', 'warning')
+        }
+      },
+    })
+
+    this.register({
+      id: 'page:view-backlinks',
+      label: 'View Linked References & Backlinks',
+      description: 'Find other workspace pages that reference or link to the current page',
+      category: 'page',
+      icon: '🔗',
+      keywords: ['backlinks', 'references', 'mentions', 'connections', 'links', 'graph'],
+      isAvailable: (ctx) => Boolean(ctx.selectedPage),
+      run: (ctx) => {
+        ctx.closeCommandPalette()
+        if (ctx.openBacklinksDrawer) {
+          ctx.openBacklinksDrawer()
+        } else {
+          ctx.notify?.('Viewing page backlinks...', 'info')
         }
       },
     })

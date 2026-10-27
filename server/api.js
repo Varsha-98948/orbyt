@@ -504,6 +504,22 @@ async function ensureSchema(sql) {
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprint_shares_email ON public.workspace_blueprint_shares(shared_with_email);`);
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprint_shares_user_id ON public.workspace_blueprint_shares(shared_with_user_id);`);
 
+    // Phase 9: Page Revisions & Point-in-time Snapshot History
+    await sql.query(`
+      CREATE TABLE IF NOT EXISTS public.workspace_page_revisions (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        page_id UUID NOT NULL REFERENCES public.workspace_pages(id) ON DELETE CASCADE,
+        user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        blocks JSONB NOT NULL DEFAULT '[]'::jsonb,
+        summary TEXT DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_revisions_page_id ON public.workspace_page_revisions(page_id, created_at DESC);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_revisions_user_id ON public.workspace_page_revisions(user_id);`);
+
     schemaChecked = true;
   } catch (err) {
     console.error('ensureSchema execution error:', err);
@@ -1429,7 +1445,7 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       }
 
       const pageCheck = await sql.query(
-        `SELECT id FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+        `SELECT id, title FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
         [pageId, user.id]
       );
       if (!pageCheck || pageCheck.length === 0) {
@@ -1473,10 +1489,480 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
         [textSnippet, pageId, user.id]
       );
 
+      // Phase 9: Periodically snapshot page revision if 60s passed or none exists
+      try {
+        const recentRevs = await sql.query(
+          `SELECT id, created_at FROM public.workspace_page_revisions
+           WHERE page_id = $1 AND user_id = $2
+           ORDER BY created_at DESC LIMIT 1;`,
+          [pageId, user.id]
+        );
+        const shouldSnapshot = !recentRevs || recentRevs.length === 0 ||
+          (Date.now() - new Date(recentRevs[0].created_at).getTime() > 60000);
+        if (shouldSnapshot) {
+          const pageTitle = pageCheck[0].title || 'Untitled Page';
+          await sql.query(
+            `INSERT INTO public.workspace_page_revisions (page_id, user_id, title, blocks, summary)
+             VALUES ($1, $2, $3, $4, $5);`,
+            [pageId, user.id, pageTitle, JSON.stringify(insertedBlocks), 'Autosave checkpoint']
+          );
+        }
+      } catch (revErr) {
+        console.error('Error recording page revision:', revErr);
+      }
+
       sendJson(res, 200, {
         ok: true,
         blocks: insertedBlocks,
         savedAt: new Date().toISOString(),
+      });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/pages/:id/revisions: List page revisions
+    // ----------------------------------------------------
+    if (pathname.match(/^\/api\/workspace\/pages\/[^/]+\/revisions$/) && req.method === 'GET') {
+      const pageId = pathname.split('/')[4];
+      const pageCheck = await sql.query(
+        `SELECT id, title FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+        [pageId, user.id]
+      );
+      if (!pageCheck || pageCheck.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Page not found or access denied' });
+        return true;
+      }
+
+      const revisions = await sql.query(
+        `SELECT id, page_id, title, summary, jsonb_array_length(blocks) AS block_count, created_at
+         FROM public.workspace_page_revisions
+         WHERE page_id = $1 AND user_id = $2
+         ORDER BY created_at DESC
+         LIMIT 50;`,
+        [pageId, user.id]
+      );
+      sendJson(res, 200, { ok: true, revisions });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/pages/:id/revisions: Create manual snapshot checkpoint
+    // ----------------------------------------------------
+    if (pathname.match(/^\/api\/workspace\/pages\/[^/]+\/revisions$/) && req.method === 'POST') {
+      const pageId = pathname.split('/')[4];
+      const pageCheck = await sql.query(
+        `SELECT id, title FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+        [pageId, user.id]
+      );
+      if (!pageCheck || pageCheck.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Page not found or access denied' });
+        return true;
+      }
+
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const summary = (typeof body.summary === 'string' && body.summary.trim())
+        ? body.summary.trim().slice(0, 200)
+        : 'Manual checkpoint';
+
+      const currentBlocks = await sql.query(
+        `SELECT id, page_id, type, content, properties, position, created_at, updated_at
+         FROM public.workspace_page_blocks
+         WHERE page_id = $1 AND user_id = $2
+         ORDER BY position ASC;`,
+        [pageId, user.id]
+      );
+
+      const newRev = await sql.query(
+        `INSERT INTO public.workspace_page_revisions (page_id, user_id, title, blocks, summary)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, page_id, title, summary, jsonb_array_length(blocks) AS block_count, created_at;`,
+        [pageId, user.id, pageCheck[0].title, JSON.stringify(currentBlocks), summary]
+      );
+
+      sendJson(res, 201, { ok: true, revision: newRev[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/pages/:id/revisions/:revId: Get full revision details
+    // ----------------------------------------------------
+    if (pathname.match(/^\/api\/workspace\/pages\/[^/]+\/revisions\/[^/]+$/) && req.method === 'GET') {
+      const parts = pathname.split('/');
+      const pageId = parts[4];
+      const revId = parts[6];
+
+      const rev = await sql.query(
+        `SELECT id, page_id, title, summary, blocks, jsonb_array_length(blocks) AS block_count, created_at
+         FROM public.workspace_page_revisions
+         WHERE id = $1 AND page_id = $2 AND user_id = $3;`,
+        [revId, pageId, user.id]
+      );
+      if (!rev || rev.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Revision not found' });
+        return true;
+      }
+
+      sendJson(res, 200, { ok: true, revision: rev[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/pages/:id/revisions/:revId/restore: Restore revision
+    // ----------------------------------------------------
+    if (pathname.match(/^\/api\/workspace\/pages\/[^/]+\/revisions\/[^/]+\/restore$/) && req.method === 'POST') {
+      const parts = pathname.split('/');
+      const pageId = parts[4];
+      const revId = parts[6];
+
+      const pageCheck = await sql.query(
+        `SELECT id, title FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+        [pageId, user.id]
+      );
+      if (!pageCheck || pageCheck.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Page not found or access denied' });
+        return true;
+      }
+
+      const targetRev = await sql.query(
+        `SELECT id, title, blocks, created_at
+         FROM public.workspace_page_revisions
+         WHERE id = $1 AND page_id = $2 AND user_id = $3;`,
+        [revId, pageId, user.id]
+      );
+      if (!targetRev || targetRev.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Revision to restore not found' });
+        return true;
+      }
+
+      // 1. Fetch current blocks to create a safety backup before overwrite
+      const currentBlocks = await sql.query(
+        `SELECT id, page_id, type, content, properties, position
+         FROM public.workspace_page_blocks
+         WHERE page_id = $1 AND user_id = $2
+         ORDER BY position ASC;`,
+        [pageId, user.id]
+      );
+      if (currentBlocks && currentBlocks.length > 0) {
+        await sql.query(
+          `INSERT INTO public.workspace_page_revisions (page_id, user_id, title, blocks, summary)
+           VALUES ($1, $2, $3, $4, $5);`,
+          [pageId, user.id, pageCheck[0].title, JSON.stringify(currentBlocks), 'Pre-restore safety backup']
+        );
+      }
+
+      // 2. Wipe current blocks for page
+      await sql.query(
+        `DELETE FROM public.workspace_page_blocks WHERE page_id = $1 AND user_id = $2;`,
+        [pageId, user.id]
+      );
+
+      // 3. Restore blocks from target revision
+      const blocksToRestore = Array.isArray(targetRev[0].blocks) ? targetRev[0].blocks : [];
+      const restoredBlocks = [];
+      for (let i = 0; i < blocksToRestore.length; i++) {
+        const b = blocksToRestore[i];
+        const blockType = ['paragraph', 'heading', 'bulleted_list', 'numbered_list', 'checklist', 'code'].includes(b.type)
+          ? b.type
+          : 'paragraph';
+        const blockContent = typeof b.content === 'string' ? b.content : '';
+        const blockProps = typeof b.properties === 'object' && b.properties !== null ? b.properties : {};
+
+        const inserted = await sql.query(
+          `INSERT INTO public.workspace_page_blocks (page_id, user_id, type, content, properties, position)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING id, page_id, type, content, properties, position, created_at, updated_at;`,
+          [pageId, user.id, blockType, blockContent, JSON.stringify(blockProps), i]
+        );
+        restoredBlocks.push(inserted[0]);
+      }
+
+      // 4. Update page snippet and updated_at
+      const textSnippet = blocksToRestore
+        .map((b) => (b.content || '').trim())
+        .filter(Boolean)
+        .join(' ')
+        .slice(0, 1000);
+
+      await sql.query(
+        `UPDATE public.workspace_pages
+         SET content = $1, updated_at = NOW()
+         WHERE id = $2 AND user_id = $3;`,
+        [textSnippet, pageId, user.id]
+      );
+
+      sendJson(res, 200, {
+        ok: true,
+        restoredRevisionId: revId,
+        blocks: restoredBlocks,
+        restoredAt: new Date().toISOString()
+      });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/pages/:id/backlinks: Find cross-page references
+    // ----------------------------------------------------
+    if (pathname.match(/^\/api\/workspace\/pages\/[^/]+\/backlinks$/) && req.method === 'GET') {
+      const pageId = pathname.split('/')[4];
+      const pageRows = await sql.query(
+        `SELECT id, title, icon, mode FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+        [pageId, user.id]
+      );
+      if (!pageRows || pageRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Page not found or access denied' });
+        return true;
+      }
+
+      const currentTitle = pageRows[0].title.trim();
+      if (!currentTitle) {
+        sendJson(res, 200, { ok: true, pageId, backlinks: [] });
+        return true;
+      }
+
+      const searchPattern = `%${currentTitle.toLowerCase()}%`;
+      const referencingBlocks = await sql.query(
+        `SELECT b.id AS block_id, b.page_id, b.content, b.type,
+                p.title AS page_title, p.icon AS page_icon, p.mode AS page_mode, p.updated_at
+         FROM public.workspace_page_blocks b
+         JOIN public.workspace_pages p ON p.id = b.page_id
+         WHERE b.user_id = $1
+           AND b.page_id != $2
+           AND LOWER(b.content) LIKE $3
+         ORDER BY p.updated_at DESC
+         LIMIT 100;`,
+        [user.id, pageId, searchPattern]
+      );
+
+      const pageMap = new Map();
+      for (const row of referencingBlocks) {
+        if (!pageMap.has(row.page_id)) {
+          pageMap.set(row.page_id, {
+            pageId: row.page_id,
+            title: row.page_title,
+            icon: row.page_icon || '📄',
+            mode: row.page_mode,
+            updatedAt: row.updated_at,
+            snippets: [],
+            mentionCount: 0
+          });
+        }
+        const entry = pageMap.get(row.page_id);
+        entry.mentionCount++;
+        if (entry.snippets.length < 3) {
+          entry.snippets.push(row.content);
+        }
+      }
+
+      const backlinks = Array.from(pageMap.values());
+      sendJson(res, 200, {
+        ok: true,
+        pageId,
+        targetTitle: currentTitle,
+        backlinks
+      });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/graph: Knowledge graph connections across modes
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/graph' && req.method === 'GET') {
+      const pages = await sql.query(
+        `SELECT id, title, icon, mode, updated_at
+         FROM public.workspace_pages
+         WHERE user_id = $1
+         ORDER BY updated_at DESC;`,
+        [user.id]
+      );
+
+      const blocks = await sql.query(
+        `SELECT page_id, content
+         FROM public.workspace_page_blocks
+         WHERE user_id = $1;`,
+        [user.id]
+      );
+
+      const pageBlocksMap = new Map();
+      for (const b of blocks) {
+        if (!pageBlocksMap.has(b.page_id)) pageBlocksMap.set(b.page_id, []);
+        pageBlocksMap.get(b.page_id).push(b.content || '');
+      }
+
+      const nodes = pages.map((p) => ({
+        id: p.id,
+        title: p.title,
+        icon: p.icon || '📄',
+        mode: p.mode,
+        blockCount: (pageBlocksMap.get(p.id) || []).length
+      }));
+
+      const links = [];
+      for (const pA of pages) {
+        const aTexts = pageBlocksMap.get(pA.id) || [];
+        const joinedContent = aTexts.join(' ').toLowerCase();
+
+        for (const pB of pages) {
+          if (pA.id === pB.id) continue;
+          const titleB = (pB.title || '').trim().toLowerCase();
+          if (titleB.length >= 3 && joinedContent.includes(titleB)) {
+            links.push({
+              source: pA.id,
+              target: pB.id,
+              label: `Mentions "${pB.title}"`
+            });
+          }
+        }
+      }
+
+      sendJson(res, 200, { ok: true, nodes, links });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/analytics: Aggregated productivity metrics
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/analytics' && req.method === 'GET') {
+      const [
+        pagesStats,
+        blocksStats,
+        checklistsStats,
+        deadlinesStats,
+        recipesStats,
+        runsStats,
+        blueprintsStats
+      ] = await Promise.all([
+        sql.query(
+          `SELECT 
+             COUNT(*)::int AS total_pages,
+             COUNT(*) FILTER (WHERE pinned = true)::int AS pinned_pages,
+             COUNT(*) FILTER (WHERE mode = 'Work')::int AS work_pages,
+             COUNT(*) FILTER (WHERE mode = 'Personal')::int AS personal_pages,
+             COUNT(*) FILTER (WHERE mode = 'Study')::int AS study_pages,
+             COUNT(*) FILTER (WHERE mode = 'Projects')::int AS projects_pages
+           FROM public.workspace_pages
+           WHERE user_id = $1;`,
+          [user.id]
+        ),
+        sql.query(
+          `SELECT 
+             COUNT(*)::int AS total_blocks,
+             COUNT(*) FILTER (WHERE type = 'paragraph')::int AS paragraphs,
+             COUNT(*) FILTER (WHERE type = 'heading')::int AS headings,
+             COUNT(*) FILTER (WHERE type = 'checklist')::int AS checklists,
+             COUNT(*) FILTER (WHERE type = 'code')::int AS code_blocks,
+             COUNT(*) FILTER (WHERE type IN ('bulleted_list', 'numbered_list'))::int AS lists
+           FROM public.workspace_page_blocks
+           WHERE user_id = $1;`,
+          [user.id]
+        ),
+        sql.query(
+          `SELECT 
+             COUNT(*)::int AS total_items,
+             COUNT(*) FILTER (WHERE properties->>'checked' = 'true')::int AS completed_items
+           FROM public.workspace_page_blocks
+           WHERE user_id = $1 AND type = 'checklist';`,
+          [user.id]
+        ),
+        sql.query(
+          `SELECT 
+             COUNT(*)::int AS total_deadlines,
+             COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_deadlines,
+             COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_deadlines,
+             COUNT(*) FILTER (WHERE status = 'pending' AND due_date < CURRENT_DATE)::int AS overdue_deadlines,
+             COUNT(*) FILTER (WHERE status = 'pending' AND due_date >= CURRENT_DATE AND due_date <= CURRENT_DATE + INTERVAL '7 days')::int AS due_soon_deadlines
+           FROM public.workspace_deadlines
+           WHERE user_id = $1;`,
+          [user.id]
+        ),
+        sql.query(
+          `SELECT 
+             COUNT(*)::int AS total_recipes,
+             COUNT(*) FILTER (WHERE enabled = true)::int AS active_recipes
+           FROM public.workspace_recipes
+           WHERE user_id = $1;`,
+          [user.id]
+        ),
+        sql.query(
+          `SELECT 
+             COUNT(*)::int AS total_runs,
+             COUNT(*) FILTER (WHERE status = 'completed')::int AS successful_runs,
+             COUNT(*) FILTER (WHERE status = 'failed')::int AS failed_runs
+           FROM public.workspace_recipe_runs
+           WHERE user_id = $1;`,
+          [user.id]
+        ),
+        sql.query(
+          `SELECT 
+             COUNT(*)::int AS total_blueprints
+           FROM public.workspace_blueprints
+           WHERE user_id = $1;`,
+          [user.id]
+        )
+      ]);
+
+      const pRow = pagesStats[0] || {};
+      const bRow = blocksStats[0] || {};
+      const cRow = checklistsStats[0] || {};
+      const dRow = deadlinesStats[0] || {};
+      const rRow = recipesStats[0] || {};
+      const runRow = runsStats[0] || {};
+      const bpRow = blueprintsStats[0] || {};
+
+      const totalChecklists = cRow.total_items || 0;
+      const completedChecklists = cRow.completed_items || 0;
+      const checklistCompletionRate = totalChecklists > 0
+        ? Math.round((completedChecklists / totalChecklists) * 100)
+        : 100;
+
+      const totalRuns = runRow.total_runs || 0;
+      const successfulRuns = runRow.successful_runs || 0;
+      const automationSuccessRate = totalRuns > 0
+        ? Math.round((successfulRuns / totalRuns) * 100)
+        : 100;
+
+      sendJson(res, 200, {
+        ok: true,
+        analytics: {
+          pages: {
+            total: pRow.total_pages || 0,
+            pinned: pRow.pinned_pages || 0,
+            byMode: {
+              Work: pRow.work_pages || 0,
+              Personal: pRow.personal_pages || 0,
+              Study: pRow.study_pages || 0,
+              Projects: pRow.projects_pages || 0
+            }
+          },
+          content: {
+            totalBlocks: bRow.total_blocks || 0,
+            paragraphs: bRow.paragraphs || 0,
+            headings: bRow.headings || 0,
+            codeBlocks: bRow.code_blocks || 0,
+            lists: bRow.lists || 0,
+            checklists: totalChecklists,
+            completedChecklists,
+            checklistCompletionRate
+          },
+          deadlines: {
+            total: dRow.total_deadlines || 0,
+            completed: dRow.completed_deadlines || 0,
+            pending: dRow.pending_deadlines || 0,
+            overdue: dRow.overdue_deadlines || 0,
+            dueSoon: dRow.due_soon_deadlines || 0
+          },
+          automations: {
+            totalRecipes: rRow.total_recipes || 0,
+            activeRecipes: rRow.active_recipes || 0,
+            totalRuns,
+            successfulRuns,
+            failedRuns: runRow.failed_runs || 0,
+            successRate: automationSuccessRate
+          },
+          blueprints: {
+            total: bpRow.total_blueprints || 0
+          },
+          generatedAt: new Date().toISOString()
+        }
       });
       return true;
     }
@@ -3682,11 +4168,56 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
         };
       }
 
+      // 12. ADVANCED CAPABILITIES: WORKSPACE ANALYTICS
+      if (/(?:show|view|open|display)\s+(?:workspace\s+)?(?:analytics|stats|statistics|metrics|momentum|dashboard\s+analytics)\b/i.test(clean) ||
+          /^(?:analytics|metrics|stats|momentum)$/i.test(clean)) {
+        return {
+          ok: true,
+          intent: 'view_analytics',
+          actionId: 'workspace:view-analytics',
+          clarificationNeeded: false,
+          interpretedText: 'Open workspace analytics and productivity metrics',
+          parameters: {},
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+
+      // 13. ADVANCED CAPABILITIES: PAGE REVISION HISTORY
+      if (/(?:show|view|open)\s+(?:page\s+)?(?:revision|version|history|revisions)\b/i.test(clean) ||
+          /^(?:revisions|history|versions)$/i.test(clean)) {
+        return {
+          ok: true,
+          intent: 'view_revisions',
+          actionId: 'page:view-history',
+          clarificationNeeded: false,
+          interpretedText: 'Open page revision history',
+          parameters: {},
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+
+      // 14. ADVANCED CAPABILITIES: BACKLINKS & PAGE REFERENCES
+      if (/(?:show|view|find)\s+(?:page\s+)?(?:backlinks|linked\s+references|connections|links|references)\b/i.test(clean) ||
+          /^(?:backlinks|references)$/i.test(clean)) {
+        return {
+          ok: true,
+          intent: 'view_backlinks',
+          actionId: 'page:view-backlinks',
+          clarificationNeeded: false,
+          interpretedText: 'View linked references and backlinks for the current page',
+          parameters: {},
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+
       // Fallback: Honestly reject unsupported queries
       return {
         ok: false,
         intent: 'unsupported',
-        error: `I don't know how to execute "${clean}". Try commands like: "Create a page called Sprint Planning", "Switch to Study mode", "Find my notes about authentication", "Create a deadline for Friday", "Show my available blueprints", or "Run my morning setup recipe".`
+        error: `I don't know how to execute "${clean}". Try commands like: "Create a page called Sprint Planning", "Switch to Study mode", "Show workspace analytics", "Show revision history", "Find my notes about authentication", "Create a deadline for Friday", "Show my available blueprints", or "Run my morning setup recipe".`
       };
     }
 

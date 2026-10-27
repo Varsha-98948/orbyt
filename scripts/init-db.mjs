@@ -242,10 +242,27 @@ async function init() {
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprint_shares_email ON public.workspace_blueprint_shares(shared_with_email);`);
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprint_shares_user_id ON public.workspace_blueprint_shares(shared_with_user_id);`);
 
-  console.log('Schema created and migrated successfully for Phase 1 - Phase 7 (Blueprints & Sharing)!');
+  // Phase 9: Page Revisions & Point-in-time Snapshot History
+  await sql.query(`
+    CREATE TABLE IF NOT EXISTS public.workspace_page_revisions (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      page_id UUID NOT NULL REFERENCES public.workspace_pages(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      blocks JSONB NOT NULL DEFAULT '[]'::jsonb,
+      summary TEXT DEFAULT '',
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_revisions_page_id ON public.workspace_page_revisions(page_id, created_at DESC);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_revisions_user_id ON public.workspace_page_revisions(user_id);`);
+
+  console.log('Schema created and migrated successfully for Phase 1 - Phase 9 (Advanced Capabilities)!');
 }
 
 init().catch((err) => {
   console.error('Failed to initialize schema:', err);
   process.exit(1);
 });
+
