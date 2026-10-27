@@ -47,6 +47,7 @@ import {
   type InterfaceSettings,
   type DashboardLayout,
   type SidebarPreferences,
+  type SidebarSectionConfig,
   type WorkspaceTask,
   type WorkspaceDeadline,
   type WorkspaceRecipe,
@@ -65,7 +66,7 @@ const MODES: { id: OrbytMode; label: string; icon: string; description: string; 
 
 const AVAILABLE_ICONS = ['📄', '🪐', '🛠️', '🎯', '📚', '💡', '⚡', '📝', '🚀', '🧪', '🔖', '🗂️']
 
-const DEFAULT_SIDEBAR_SECTIONS = [
+const DEFAULT_SIDEBAR_SECTIONS: SidebarSectionConfig[] = [
   { id: 'nav_home', label: 'Home', visible: true, locked: true },
   { id: 'nav_pages', label: 'Pages Explorer', visible: true },
   { id: 'quick_pinned', label: 'Pinned Shortcuts', visible: true },
@@ -140,11 +141,11 @@ export default function App() {
   const loadSession = useCallback(async (tokenOverride?: string) => {
     setSessionLoading(true)
     try {
-      const sessionRes = await authClient.getSession()
+      const sessionRes = await authClient.getSession({ query: {} })
       if (sessionRes?.data?.user) {
         let token = tokenOverride
         if (!token) {
-          token = sessionRes?.data?.session?.token || (await authClient.token())?.data?.token
+          token = sessionRes?.data?.session?.token || (await authClient.token({ query: {} }))?.data?.token
         }
 
         setSessionToken(token || null)
@@ -257,7 +258,7 @@ export default function App() {
   const handleSignOut = async () => {
     setSigningOut(true)
     try {
-      await authClient.signOut()
+      await authClient.signOut({})
       setUser(null)
       setWorkspace(null)
       setSessionToken(null)
@@ -1078,7 +1079,7 @@ export default function App() {
 
   // Phase 4: Resolved sidebar sections for the active mode (falling back to global defaults)
   const sidebarSections = useMemo(() => {
-    let rawSections = DEFAULT_SIDEBAR_SECTIONS
+    let rawSections: SidebarSectionConfig[] = DEFAULT_SIDEBAR_SECTIONS
     const modePref = interfaceSettings?.mode_preferences?.[activeMode]?.sidebar_preferences
     if (modePref && Array.isArray(modePref.sections) && modePref.sections.length > 0) {
       rawSections = modePref.sections
@@ -1093,7 +1094,7 @@ export default function App() {
     if (!rawSections.some((s) => s.id === 'nav_blueprints')) {
       const copy = [...rawSections]
       const settingsIdx = copy.findIndex((s) => s.id === 'nav_settings')
-      const bpSection = { id: 'nav_blueprints', label: 'Blueprints', visible: true }
+      const bpSection: SidebarSectionConfig = { id: 'nav_blueprints', label: 'Blueprints', visible: true }
       if (settingsIdx !== -1) {
         copy.splice(settingsIdx, 0, bpSection)
       } else {
