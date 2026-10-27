@@ -1121,5 +1121,71 @@ export async function importWorkspaceBlueprint(
   return data.blueprint
 }
 
+// ============================================================================
+// PHASE 8: NATURAL LANGUAGE & VOICE TYPES AND CLIENT API
+// ============================================================================
+
+export type NaturalLanguageIntentType =
+  | 'create_page'
+  | 'switch_mode'
+  | 'search_content'
+  | 'create_deadline'
+  | 'open_blueprints'
+  | 'apply_blueprint'
+  | 'run_recipe'
+  | 'add_task'
+  | 'navigate_dashboard'
+  | 'navigate_automations'
+  | 'navigate_settings'
+  | 'delete_page'
+  | 'delete_deadline'
+  | 'unsupported'
+
+export interface NaturalLanguageInterpretation {
+  ok: boolean
+  intent: NaturalLanguageIntentType
+  actionId?: string
+  parameters?: Record<string, unknown>
+  interpretedText?: string
+  clarificationNeeded?: boolean
+  clarificationPrompt?: string
+  requiresConfirmation?: boolean
+  destructive?: boolean
+  recipeId?: string
+  blueprintId?: string
+  pageId?: string
+  deadlineId?: string
+  error?: string
+}
+
+export async function interpretNaturalLanguage(
+  text: string,
+  activeMode?: OrbytMode,
+  token?: string
+): Promise<NaturalLanguageInterpretation> {
+  const res = await fetch('/api/workspace/nlp/interpret', {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify({ text, activeMode }),
+  })
+  let data: NaturalLanguageInterpretation
+  try {
+    data = await res.json()
+  } catch {
+    throw new Error('Server returned an invalid response.')
+  }
+  if (!res.ok) {
+    if (res.status === 401) {
+      throw new Error(data.error || 'Authentication required. Please sign in to access Natural Language.')
+    }
+    if (res.status === 400) {
+      throw new Error(data.error || 'Malformed command request.')
+    }
+    throw new Error(data.error || 'Server error processing natural language command.')
+  }
+  return data
+}
+
 
 

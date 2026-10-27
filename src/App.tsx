@@ -9,6 +9,7 @@ import { SidebarCustomizerModal } from './components/widgets/SidebarCustomizerMo
 import { CommandPalette } from './components/CommandPalette'
 import { AutomationsManager } from './components/AutomationsManager'
 import { BlueprintsManager } from './components/BlueprintsManager'
+import { NaturalLanguageAssistant } from './components/NaturalLanguageAssistant'
 import { actionRegistry, safeOpenExternalTool, type ActionContext } from './lib/actions'
 import {
   fetchUserWorkspace,
@@ -119,6 +120,11 @@ export default function App() {
   // Phase 7: Blueprints state
   const [blueprints, setBlueprints] = useState<WorkspaceBlueprint[]>([])
   const [initialOpenCreateBlueprint, setInitialOpenCreateBlueprint] = useState(false)
+
+  // Phase 8: Natural Language & Voice Assistant state
+  const [showAssistantModal, setShowAssistantModal] = useState(false)
+  const [assistantInitialPrompt, setAssistantInitialPrompt] = useState('')
+  const [assistantAutoListen, setAssistantAutoListen] = useState(false)
 
   // Initialize and verify session on load
   const loadSession = useCallback(async (tokenOverride?: string) => {
@@ -780,6 +786,20 @@ export default function App() {
         setInitialOpenCreateBlueprint(true)
       },
       applyBlueprint: handleApplyBlueprint,
+      openAssistantModal: (initialPrompt?: string, autoListen?: boolean) => {
+        setAssistantInitialPrompt(initialPrompt || '')
+        setAssistantAutoListen(!!autoListen)
+        setShowAssistantModal(true)
+      },
+      deletePage: async (pageId: string) => {
+        await handleDeletePage(pageId)
+      },
+      deleteDeadline: async (deadlineId: string) => {
+        await handleDeleteDeadline(deadlineId)
+      },
+      createDeadline: async (title: string, dueDate: string, mode?: OrbytMode) => {
+        await handleAddDeadline(title, dueDate, mode || activeMode)
+      },
     }),
     [
       activeMode,
@@ -792,6 +812,9 @@ export default function App() {
       handleCreateChecklistItem,
       handleRunRecipe,
       handleApplyBlueprint,
+      handleDeletePage,
+      handleDeleteDeadline,
+      handleAddDeadline,
     ]
   )
 
@@ -914,7 +937,14 @@ export default function App() {
         return
       }
 
-      // 8. Alt+1 to Alt+4: Mode switching
+      // 8. Alt+L: Open Natural Language & Voice Assistant
+      if (e.altKey && (e.key === 'l' || e.key === 'L')) {
+        e.preventDefault()
+        actionRegistry.execute('assistant:open', actionContext)
+        return
+      }
+
+      // 9. Alt+1 to Alt+4: Mode switching
       if (e.altKey && e.key === '1') {
         e.preventDefault()
         actionRegistry.execute('mode:switch-work', actionContext)
@@ -1073,6 +1103,33 @@ export default function App() {
         </div>
 
         <div className="header-right">
+          <button
+            type="button"
+            className="quick-assistant-trigger-btn"
+            onClick={() => {
+              setAssistantInitialPrompt('')
+              setAssistantAutoListen(false)
+              setShowAssistantModal(true)
+            }}
+            title="Ask Orbyt with Natural Language or Voice (Alt+L)"
+          >
+            <span>✨</span>
+            <span className="assistant-btn-label">Ask Orbyt</span>
+            <span
+              className="assistant-header-mic-chip"
+              onClick={(e) => {
+                e.stopPropagation()
+                setAssistantInitialPrompt('')
+                setAssistantAutoListen(true)
+                setShowAssistantModal(true)
+              }}
+              title="Speak a voice command with microphone"
+            >
+              🎙️
+            </span>
+            <kbd>Alt+L</kbd>
+          </button>
+
           <button
             type="button"
             className="quick-search-trigger-btn"
@@ -1958,6 +2015,32 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Phase 8: Natural Language & Voice Assistant Modal */}
+      <NaturalLanguageAssistant
+        isOpen={showAssistantModal}
+        onClose={() => {
+          setShowAssistantModal(false)
+          setAssistantAutoListen(false)
+        }}
+        context={actionContext}
+        activeMode={activeMode}
+        sessionToken={sessionToken}
+        pages={pages}
+        deadlines={deadlines}
+        recipes={recipes}
+        blueprints={blueprints}
+        onRefreshData={() => {
+          loadPages()
+          fetchWorkspaceDeadlines(sessionToken || undefined).then(setDeadlines).catch(() => {})
+          fetchWorkspaceTasks(sessionToken || undefined).then(setTasks).catch(() => {})
+          fetchWorkspaceRecipes('all', sessionToken || undefined).then(setRecipes).catch(() => {})
+          fetchWorkspaceBlueprints('all', sessionToken || undefined).then(setBlueprints).catch(() => {})
+          fetchInterfaceSettings(sessionToken || undefined).then(setInterfaceSettings).catch(() => {})
+        }}
+        initialPrompt={assistantInitialPrompt}
+        autoListen={assistantAutoListen}
+      />
     </div>
   )
 }

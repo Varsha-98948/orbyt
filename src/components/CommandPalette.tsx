@@ -142,6 +142,29 @@ export function CommandPalette({
 
     const actionItems: ActionPaletteItem[] = []
 
+    // 0. Prepend Natural Language interpretation if user types a sentence or request
+    if (query.trim().length > 2) {
+      actionItems.push({
+        kind: 'action',
+        id: 'action-ask-assistant',
+        action: {
+          id: 'action-ask-assistant',
+          label: `Ask Orbyt: "${query}"`,
+          description: 'Execute as natural language command with safety confirmation and voice feedback',
+          category: 'assistant',
+          icon: '✨',
+          run: (ctx) => {
+            onClose()
+            ctx.openAssistantModal?.(query)
+          },
+        },
+        label: `Ask Orbyt: "${query}"`,
+        description: 'Execute as natural language command with safety confirmation and voice feedback',
+        icon: '✨',
+        badge: 'Natural Language',
+      })
+    }
+
     // 1. Matched registered system actions
     for (const a of available) {
       const label = typeof a.label === 'function' ? a.label(context) : a.label
@@ -369,6 +392,17 @@ export function CommandPalette({
               ✕
             </button>
           )}
+          <button
+            type="button"
+            className="palette-voice-btn"
+            onClick={() => {
+              onClose()
+              context.openAssistantModal?.(undefined, true)
+            }}
+            title="Speak a voice command with microphone (Speech-to-Text)"
+          >
+            🎙️
+          </button>
           <span className="palette-esc-badge">ESC</span>
         </div>
 

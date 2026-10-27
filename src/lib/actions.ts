@@ -9,6 +9,7 @@ export type ActionCategory =
   | 'view'
   | 'automation'
   | 'blueprint'
+  | 'assistant'
 
 export interface ActionContext {
   activeMode: OrbytMode
@@ -38,6 +39,11 @@ export interface ActionContext {
   openBlueprintsView?: () => void
   openCreateBlueprintModal?: () => void
   applyBlueprint?: (blueprintId: string) => Promise<void>
+  // Phase 8 Natural Language & Voice
+  openAssistantModal?: (initialPrompt?: string, autoListen?: boolean) => void
+  deletePage?: (pageId: string) => Promise<void>
+  deleteDeadline?: (deadlineId: string) => Promise<void>
+  createDeadline?: (title: string, dueDate: string, mode?: OrbytMode) => Promise<void>
 }
 
 export interface ActionDefinition {
@@ -385,6 +391,42 @@ export class ActionRegistry {
           ctx.openCreateBlueprintModal()
         } else if (ctx.openBlueprintsView) {
           ctx.openBlueprintsView()
+        }
+      },
+    })
+
+    // Phase 8: Natural Language & Voice Actions
+    this.register({
+      id: 'assistant:open',
+      label: 'Ask Orbyt (Natural Language & Voice)',
+      description: 'Interact with your workspace using natural plain English or voice commands',
+      category: 'assistant',
+      shortcut: 'Alt+L',
+      icon: '✨',
+      keywords: ['ai', 'voice', 'natural language', 'assistant', 'ask', 'prompt', 'talk', 'speech'],
+      run: (ctx) => {
+        ctx.closeCommandPalette()
+        if (ctx.openAssistantModal) {
+          ctx.openAssistantModal()
+        } else {
+          ctx.notify?.('Opening Natural Language Assistant...', 'info')
+        }
+      },
+    })
+
+    this.register({
+      id: 'assistant:voice',
+      label: 'Voice Command (Start Listening)',
+      description: 'Speak a command to create pages, change modes, or run automations',
+      category: 'assistant',
+      icon: '🎙️',
+      keywords: ['mic', 'microphone', 'voice', 'speak', 'audio', 'listen'],
+      run: (ctx) => {
+        ctx.closeCommandPalette()
+        if (ctx.openAssistantModal) {
+          ctx.openAssistantModal(undefined, true)
+        } else {
+          ctx.notify?.('Voice command requires the Natural Language Assistant', 'info')
         }
       },
     })

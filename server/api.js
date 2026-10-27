@@ -3153,6 +3153,594 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       return true;
     }
 
+    // ========================================================================
+    // PHASE 8: NATURAL LANGUAGE & VOICE COMMAND INTERPRETER
+    // ========================================================================
+
+    /**
+     * Parses a relative or absolute date expression into a YYYY-MM-DD string.
+     */
+    function parseNaturalDateExpression(rawText) {
+      if (!rawText) return null;
+      const lower = rawText.toLowerCase().trim();
+
+      const now = new Date();
+
+      if (lower === 'today') {
+        return now.toISOString().split('T')[0];
+      }
+      if (lower === 'tomorrow') {
+        const d = new Date(now.getTime() + 86400000);
+        return d.toISOString().split('T')[0];
+      }
+      if (lower === 'next week') {
+        const d = new Date(now.getTime() + 7 * 86400000);
+        return d.toISOString().split('T')[0];
+      }
+
+      // "in X days"
+      const inDaysMatch = lower.match(/in\s+(\d+)\s+days?/i);
+      if (inDaysMatch) {
+        const days = parseInt(inDaysMatch[1], 10);
+        if (!isNaN(days) && days > 0 && days < 3650) {
+          const d = new Date(now.getTime() + days * 86400000);
+          return d.toISOString().split('T')[0];
+        }
+      }
+
+      // Weekdays: "monday", "tuesday", etc.
+      const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+      for (let dayIdx = 0; dayIdx < weekdays.length; dayIdx++) {
+        const dayName = weekdays[dayIdx];
+        if (lower.includes(dayName)) {
+          const currentDay = now.getDay();
+          let diff = dayIdx - currentDay;
+          if (diff <= 0) {
+            diff += 7; // next occurrence
+          }
+          if (lower.includes('next ' + dayName)) {
+            diff += 7;
+          }
+          const targetDate = new Date(now.getTime() + diff * 86400000);
+          return targetDate.toISOString().split('T')[0];
+        }
+      }
+
+      // Standard ISO date (YYYY-MM-DD)
+      const isoMatch = lower.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+      if (isoMatch) {
+        return isoMatch[0];
+      }
+
+      return null;
+    }
+
+    /**
+     * Maps user natural language requests into structured, validated intents.
+     */
+    function interpretNaturalLanguageCommand(text, context) {
+      const clean = (text || '').trim();
+      const lower = clean.toLowerCase();
+      const activeMode = context.activeMode || 'Personal';
+
+      if (!clean) {
+        return {
+          ok: false,
+          intent: 'unsupported',
+          error: 'Please enter or speak a command (e.g. "Create a page called Sprint Planning" or "Switch to Study mode").'
+        };
+      }
+
+      // Check for supported modes in text
+      let explicitMode = null;
+      if (/\bwork\b/i.test(clean) && !/\bworkflow\b/i.test(clean)) explicitMode = 'Work';
+      else if (/\bpersonal\b/i.test(clean)) explicitMode = 'Personal';
+      else if (/\bstudy\b/i.test(clean)) explicitMode = 'Study';
+      else if (/\bprojects?\b/i.test(clean)) explicitMode = 'Projects';
+
+      // 1. SWITCH MODE
+      if (/^(switch\s+to|change\s+mode\s+to|go\s+to\s+mode|activate\s+mode|switch\s+mode|mode)\b/i.test(clean) ||
+          /^(work|personal|study|projects)\s+mode$/i.test(clean)) {
+        if (!explicitMode) {
+          return {
+            ok: true,
+            intent: 'switch_mode',
+            actionId: 'mode:switch',
+            clarificationNeeded: true,
+            clarificationPrompt: 'Which mode would you like to switch to? (Work, Personal, Study, or Projects)',
+            interpretedText: 'Switch Mode (mode unspecified)',
+            parameters: {},
+            requiresConfirmation: false,
+            destructive: false
+          };
+        }
+        return {
+          ok: true,
+          intent: 'switch_mode',
+          actionId: `mode:switch-${explicitMode.toLowerCase()}`,
+          clarificationNeeded: false,
+          interpretedText: `Switch workspace mode to ${explicitMode}`,
+          parameters: { mode: explicitMode },
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+
+      // 2. CREATE PAGE
+      if (/^(create|make|new|add)\s+(a\s+)?(page|note|document|doc)\b/i.test(clean) ||
+          /^(page|note|document)\s+(called|named|titled)\b/i.test(clean)) {
+        // Extract title
+        let title = '';
+        const titleMatch = clean.match(/(?:called|named|titled|for|about|with\s+title)\s+["']?([^"'.\n]+)["']?/i) ||
+                           clean.match(/(?:create|make|new|add)\s+(?:a\s+)?(?:page|note|document|doc)\s+["']?([^"'.\n]+)["']?/i);
+        if (titleMatch && titleMatch[1]) {
+          title = titleMatch[1].trim();
+          // Strip out mode mention if it was appended like "in study mode"
+          title = title.replace(/\s+in\s+(work|personal|study|projects)\s+mode/i, '').trim();
+        }
+
+        if (!title || title.length < 1) {
+          return {
+            ok: true,
+            intent: 'create_page',
+            actionId: 'page:create',
+            clarificationNeeded: true,
+            clarificationPrompt: 'What title would you like for this new page?',
+            interpretedText: `Create page in ${explicitMode || activeMode} mode (missing title)`,
+            parameters: { mode: explicitMode || activeMode },
+            requiresConfirmation: false,
+            destructive: false
+          };
+        }
+
+        const targetMode = explicitMode || activeMode;
+        return {
+          ok: true,
+          intent: 'create_page',
+          actionId: 'page:create',
+          clarificationNeeded: false,
+          interpretedText: `Create page "${title}" in ${targetMode} mode`,
+          parameters: { title, mode: targetMode },
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+
+      // 3. SEARCH CONTENT
+      if (/^(search|find|look\s*up|query|show\s+me)\s+(?:my\s+|the\s+)?(?:project\s+)?(?:notes|pages|items|content|tasks)?\s*(?:about|for|on)?\b/i.test(clean) ||
+          clean.startsWith('find ') || clean.startsWith('search ')) {
+        let searchQuery = clean
+          .replace(/^(search|find|look\s*up|query|show\s+me)\s+(?:my\s+|the\s+)?(?:project\s+)?(?:notes|pages|items|content|tasks)?\s*(?:about|for|on)?\s*/i, '')
+          .replace(/["']/g, '')
+          .trim();
+
+        if (!searchQuery) {
+          return {
+            ok: true,
+            intent: 'search_content',
+            actionId: 'nav:search-pages',
+            clarificationNeeded: true,
+            clarificationPrompt: 'What keywords or topics would you like to search for?',
+            interpretedText: 'Search workspace (query missing)',
+            parameters: {},
+            requiresConfirmation: false,
+            destructive: false
+          };
+        }
+
+        return {
+          ok: true,
+          intent: 'search_content',
+          actionId: 'nav:search-pages',
+          clarificationNeeded: false,
+          interpretedText: `Search workspace for "${searchQuery}"`,
+          parameters: { query: searchQuery },
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+
+      // 4. CREATE DEADLINE / TARGET MILESTONE
+      if (/^(create|add|new|set)\s+(?:a\s+)?(?:deadline|milestone|target|due\s+date)\b/i.test(clean) ||
+          /^(deadline|milestone)\s+(?:for|due)\b/i.test(clean)) {
+        // Extract title
+        let deadlineTitle = '';
+        let extractedDateStr = '';
+
+        // Patterns like "create a deadline for Friday called Launch" or "create a deadline called Launch due on Friday"
+        const forMatch = clean.match(/(?:called|named|titled)\s+["']?([^"'.\n,]+)["']?/i);
+        if (forMatch && forMatch[1]) {
+          deadlineTitle = forMatch[1].trim();
+        }
+
+        // Try extracting date
+        const dateExprMatch = clean.match(/(?:for|due|on|by)\s+(tomorrow|today|next\s+week|next\s+[a-z]+|[a-z]+day|\d{4}-\d{2}-\d{2}|in\s+\d+\s+days?)/i);
+        if (dateExprMatch && dateExprMatch[1]) {
+          extractedDateStr = parseNaturalDateExpression(dateExprMatch[1]);
+        }
+
+        // If title still empty, check between "deadline for" and date
+        if (!deadlineTitle) {
+          const directTitleMatch = clean.match(/(?:create|add|new|set)\s+(?:a\s+)?(?:deadline|milestone)\s+(?:for\s+)?([^,.]+)/i);
+          if (directTitleMatch && directTitleMatch[1]) {
+            const candidate = directTitleMatch[1].trim();
+            // If it's just a date expression, title is generic or needs clarification
+            const candDate = parseNaturalDateExpression(candidate);
+            if (candDate) {
+              extractedDateStr = candDate;
+              deadlineTitle = `Milestone (${candidate})`;
+            } else {
+              // Strip "due Friday", etc.
+              const cleanCand = candidate.replace(/(?:due|on|by)\s+.*$/i, '').trim();
+              if (cleanCand) {
+                deadlineTitle = cleanCand;
+              }
+            }
+          }
+        }
+
+        if (!extractedDateStr) {
+          // Default to 7 days from now if not specified
+          const defaultDate = new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
+          extractedDateStr = defaultDate;
+        }
+
+        if (!deadlineTitle) {
+          return {
+            ok: true,
+            intent: 'create_deadline',
+            actionId: 'task:create-deadline',
+            clarificationNeeded: true,
+            clarificationPrompt: 'What should this target milestone or deadline be called?',
+            interpretedText: `Create deadline for ${extractedDateStr} (missing title)`,
+            parameters: { due_date: extractedDateStr, mode: explicitMode || activeMode },
+            requiresConfirmation: false,
+            destructive: false
+          };
+        }
+
+        const targetMode = explicitMode || activeMode;
+        return {
+          ok: true,
+          intent: 'create_deadline',
+          actionId: 'task:create-deadline',
+          clarificationNeeded: false,
+          interpretedText: `Create deadline "${deadlineTitle}" due on ${extractedDateStr} in ${targetMode} mode`,
+          parameters: { title: deadlineTitle, due_date: extractedDateStr, mode: targetMode },
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+
+      // 5. BLUEPRINTS: SHOW / OPEN / LIST
+      if (/^(show|open|view|list|display)\s+(?:my\s+|the\s+)?(?:available\s+)?blueprints?\b/i.test(clean) ||
+          /^(blueprints|browse\s+blueprints)\b/i.test(clean)) {
+        return {
+          ok: true,
+          intent: 'open_blueprints',
+          actionId: 'blueprint:open-view',
+          clarificationNeeded: false,
+          interpretedText: 'Open Blueprints gallery',
+          parameters: {},
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+
+      // 6. BLUEPRINTS: APPLY BLUEPRINT
+      if (/^(apply|use|load)\s+(?:blueprint|workspace\s+blueprint)\b/i.test(clean)) {
+        const bpNameMatch = clean.match(/(?:apply|use|load)\s+(?:blueprint|workspace\s+blueprint)\s+["']?([^"'.\n]+)["']?/i);
+        const requestedBpName = bpNameMatch && bpNameMatch[1] ? bpNameMatch[1].trim() : '';
+
+        if (!requestedBpName) {
+          return {
+            ok: true,
+            intent: 'apply_blueprint',
+            actionId: 'blueprint:open-view',
+            clarificationNeeded: true,
+            clarificationPrompt: 'Which blueprint would you like to apply? (e.g. "Executive Work Dashboard", "Research & Knowledge Lab")',
+            interpretedText: 'Apply Blueprint (blueprint unspecified)',
+            parameters: {},
+            requiresConfirmation: true,
+            destructive: false
+          };
+        }
+
+        // Fuzzy match against user's blueprints
+        const availableBps = context.blueprints || [];
+        const matchedBp = availableBps.find((b) =>
+          b.name.toLowerCase().includes(requestedBpName.toLowerCase()) ||
+          requestedBpName.toLowerCase().includes(b.name.toLowerCase())
+        );
+
+        if (matchedBp) {
+          return {
+            ok: true,
+            intent: 'apply_blueprint',
+            actionId: `blueprint:apply-${matchedBp.id}`,
+            blueprintId: matchedBp.id,
+            clarificationNeeded: false,
+            interpretedText: `Apply blueprint "${matchedBp.name}" to workspace layout`,
+            parameters: { blueprint_id: matchedBp.id, blueprint_name: matchedBp.name },
+            requiresConfirmation: true, // Consequential: replaces user interface layout!
+            destructive: false
+          };
+        }
+
+        return {
+          ok: false,
+          intent: 'apply_blueprint',
+          error: `Could not find a blueprint named "${requestedBpName}". Open Blueprints (Alt+B) to see available templates.`
+        };
+      }
+
+      // 7. RUN AUTOMATION RECIPE
+      if (/^(run|execute|trigger|start)\s+(?:my\s+|the\s+)?(?:recipe|automation|workflow)\b/i.test(clean) ||
+          /^(run|execute)\s+["']?([^"'.\n]+)["']?\s+recipe\b/i.test(clean)) {
+        let recipeName = '';
+        const recMatch = clean.match(/(?:run|execute|trigger|start)\s+(?:my\s+|the\s+)?(?:recipe|automation|workflow)\s+["']?([^"'.\n]+)["']?/i) ||
+                         clean.match(/(?:run|execute)\s+["']?([^"'.\n]+)["']?\s+recipe/i);
+        if (recMatch && recMatch[1]) {
+          recipeName = recMatch[1].trim();
+        }
+
+        if (!recipeName) {
+          return {
+            ok: true,
+            intent: 'run_recipe',
+            actionId: 'automation:open-view',
+            clarificationNeeded: true,
+            clarificationPrompt: 'Which automation recipe would you like to run?',
+            interpretedText: 'Run automation recipe (recipe unspecified)',
+            parameters: {},
+            requiresConfirmation: false,
+            destructive: false
+          };
+        }
+
+        // Match against user's recipes
+        const availableRecipes = context.recipes || [];
+        const matchedRecipe = availableRecipes.find((r) =>
+          r.name.toLowerCase().includes(recipeName.toLowerCase()) ||
+          recipeName.toLowerCase().includes(r.name.toLowerCase())
+        );
+
+        if (matchedRecipe) {
+          return {
+            ok: true,
+            intent: 'run_recipe',
+            actionId: `automation:recipe-${matchedRecipe.id}`,
+            recipeId: matchedRecipe.id,
+            clarificationNeeded: false,
+            interpretedText: `Execute automation recipe "${matchedRecipe.name}" (${matchedRecipe.mode} mode)`,
+            parameters: { recipe_id: matchedRecipe.id, recipe_name: matchedRecipe.name },
+            requiresConfirmation: true, // Consequential: executes configured recipe actions
+            destructive: false
+          };
+        }
+
+        return {
+          ok: false,
+          intent: 'run_recipe',
+          error: `Could not find an automation recipe named "${recipeName}". Open Automations (Alt+A) to verify your recipes.`
+        };
+      }
+
+      // 8. ADD CHECKLIST / TASK ITEM
+      if (/^(add|create|new)\s+(?:task|todo|checklist\s+item)\b/i.test(clean)) {
+        let taskText = clean.replace(/^(add|create|new)\s+(?:task|todo|checklist\s+item)\s*(?:called|named|to|for)?\s*/i, '').trim();
+        if (!taskText) {
+          return {
+            ok: true,
+            intent: 'add_task',
+            actionId: 'task:add-checklist-item',
+            clarificationNeeded: true,
+            clarificationPrompt: 'What task or checklist item would you like to add?',
+            interpretedText: 'Add checklist task (text unspecified)',
+            parameters: {},
+            requiresConfirmation: false,
+            destructive: false
+          };
+        }
+        return {
+          ok: true,
+          intent: 'add_task',
+          actionId: 'task:add-checklist-item',
+          clarificationNeeded: false,
+          interpretedText: `Add checklist item: "${taskText}"`,
+          parameters: { content: taskText },
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+
+      // 9. NAVIGATION
+      if (/^(go\s+to|open|view|show)\s+(?:the\s+)?(dashboard|home)\b/i.test(clean)) {
+        return {
+          ok: true,
+          intent: 'navigate_dashboard',
+          actionId: 'nav:go-dashboard',
+          clarificationNeeded: false,
+          interpretedText: 'Navigate to Home Dashboard',
+          parameters: {},
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+      if (/^(go\s+to|open|view|show)\s+(?:the\s+)?(automations|recipes)\b/i.test(clean)) {
+        return {
+          ok: true,
+          intent: 'navigate_automations',
+          actionId: 'automation:open-view',
+          clarificationNeeded: false,
+          interpretedText: 'Navigate to Automations Manager',
+          parameters: {},
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+      if (/^(go\s+to|open|view|show)\s+(?:the\s+)?(settings|account)\b/i.test(clean)) {
+        return {
+          ok: true,
+          intent: 'navigate_settings',
+          actionId: 'nav:open-settings',
+          clarificationNeeded: false,
+          interpretedText: 'Navigate to Settings',
+          parameters: {},
+          requiresConfirmation: false,
+          destructive: false
+        };
+      }
+
+      // 10. DESTRUCTIVE ACTIONS: DELETE PAGE
+      if (/^(delete|remove|erase)\s+(?:page|document|note)\b/i.test(clean)) {
+        const pageTitleMatch = clean.match(/(?:delete|remove|erase)\s+(?:page|document|note)\s+["']?([^"'.\n]+)["']?/i);
+        const targetTitle = pageTitleMatch && pageTitleMatch[1] ? pageTitleMatch[1].trim() : '';
+
+        if (!targetTitle) {
+          return {
+            ok: true,
+            intent: 'delete_page',
+            actionId: 'page:delete',
+            clarificationNeeded: true,
+            clarificationPrompt: 'Which page would you like to delete?',
+            interpretedText: 'Delete page (unspecified)',
+            parameters: {},
+            requiresConfirmation: true,
+            destructive: true
+          };
+        }
+
+        const pages = context.pages || [];
+        const matchedPage = pages.find((p) =>
+          p.title.toLowerCase() === targetTitle.toLowerCase() ||
+          p.title.toLowerCase().includes(targetTitle.toLowerCase())
+        );
+
+        if (matchedPage) {
+          return {
+            ok: true,
+            intent: 'delete_page',
+            actionId: `page:delete-${matchedPage.id}`,
+            pageId: matchedPage.id,
+            clarificationNeeded: false,
+            interpretedText: `Permanently delete page "${matchedPage.title}" and its sub-pages`,
+            parameters: { page_id: matchedPage.id, page_title: matchedPage.title },
+            requiresConfirmation: true,
+            destructive: true // Strict safety confirmation required!
+          };
+        }
+
+        return {
+          ok: false,
+          intent: 'delete_page',
+          error: `Could not find a page matching "${targetTitle}". No pages were deleted.`
+        };
+      }
+
+      // 11. DESTRUCTIVE ACTIONS: DELETE DEADLINE
+      if (/^(delete|remove|erase)\s+(?:deadline|milestone)\b/i.test(clean)) {
+        const dlMatch = clean.match(/(?:delete|remove|erase)\s+(?:deadline|milestone)\s+["']?([^"'.\n]+)["']?/i);
+        const targetDl = dlMatch && dlMatch[1] ? dlMatch[1].trim() : '';
+
+        if (!targetDl) {
+          return {
+            ok: true,
+            intent: 'delete_deadline',
+            clarificationNeeded: true,
+            clarificationPrompt: 'Which deadline or milestone would you like to delete?',
+            interpretedText: 'Delete deadline (unspecified)',
+            parameters: {},
+            requiresConfirmation: true,
+            destructive: true
+          };
+        }
+
+        const deadlines = context.deadlines || [];
+        const matchedDl = deadlines.find((d) =>
+          d.title.toLowerCase().includes(targetDl.toLowerCase())
+        );
+
+        if (matchedDl) {
+          return {
+            ok: true,
+            intent: 'delete_deadline',
+            deadlineId: matchedDl.id,
+            clarificationNeeded: false,
+            interpretedText: `Delete milestone "${matchedDl.title}" (due ${matchedDl.due_date})`,
+            parameters: { deadline_id: matchedDl.id, deadline_title: matchedDl.title },
+            requiresConfirmation: true,
+            destructive: true
+          };
+        }
+
+        return {
+          ok: false,
+          intent: 'delete_deadline',
+          error: `Could not find a milestone matching "${targetDl}".`
+        };
+      }
+
+      // Fallback: Honestly reject unsupported queries
+      return {
+        ok: false,
+        intent: 'unsupported',
+        error: `I don't know how to execute "${clean}". Try commands like: "Create a page called Sprint Planning", "Switch to Study mode", "Find my notes about authentication", "Create a deadline for Friday", "Show my available blueprints", or "Run my morning setup recipe".`
+      };
+    }
+
+    // POST /api/workspace/nlp/interpret: Parse natural language commands into validated intents
+    if (pathname === '/api/workspace/nlp/interpret' && req.method === 'POST') {
+      const bodyStr = await readBody(req);
+      let body = {};
+      if (bodyStr && bodyStr.trim()) {
+        try {
+          body = JSON.parse(bodyStr);
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'Malformed JSON payload in request body' });
+          return true;
+        }
+      }
+
+      const text = typeof body.text === 'string' ? body.text.slice(0, 500) : '';
+      const activeMode = typeof body.activeMode === 'string' ? body.activeMode : 'Personal';
+
+      // Load contextual metadata for user's workspace safely
+      const [recipes, blueprints, pages, deadlines] = await Promise.all([
+        sql.query(
+          `SELECT id, name, mode FROM public.workspace_recipes WHERE user_id = $1 AND enabled = true ORDER BY name ASC;`,
+          [user.id]
+        ).catch(() => []),
+        sql.query(
+          `SELECT DISTINCT b.id, b.name, b.target_mode
+           FROM public.workspace_blueprints b
+           LEFT JOIN public.workspace_blueprint_shares s ON s.blueprint_id = b.id
+           WHERE b.user_id = $1 OR lower(s.shared_with_email) = lower($2)
+           ORDER BY b.name ASC;`,
+          [user.id, user.email]
+        ).catch(() => []),
+        sql.query(
+          `SELECT id, title, mode FROM public.workspace_pages WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 50;`,
+          [user.id]
+        ).catch(() => []),
+        sql.query(
+          `SELECT id, title, due_date, mode FROM public.workspace_deadlines WHERE user_id = $1 ORDER BY due_date ASC;`,
+          [user.id]
+        ).catch(() => [])
+      ]);
+
+      const interpretation = interpretNaturalLanguageCommand(text, {
+        activeMode,
+        recipes: Array.isArray(recipes) ? recipes : [],
+        blueprints: Array.isArray(blueprints) ? blueprints : [],
+        pages: Array.isArray(pages) ? pages : [],
+        deadlines: Array.isArray(deadlines) ? deadlines : []
+      });
+
+      sendJson(res, 200, interpretation);
+      return true;
+    }
+
     sendJson(res, 404, { ok: false, error: 'API route not found' });
     return true;
   } catch (err) {
