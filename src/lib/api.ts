@@ -619,4 +619,54 @@ export async function deleteWorkspaceDeadline(id: string, token?: string): Promi
   }
 }
 
+// ============================================================================
+// Phase 5: Global Search Types and API Client
+// ============================================================================
+
+export type SearchResultType = 'page' | 'content' | 'task' | 'deadline' | 'link'
+
+export interface SearchResultItem {
+  id: string
+  rawId?: string
+  type: SearchResultType
+  title: string
+  subtitle?: string
+  snippet?: string
+  mode: OrbytMode
+  pageId?: string
+  icon?: string
+  url?: string
+  checked?: boolean
+  dueDate?: string
+  status?: string
+  updatedAt?: string
+}
+
+export async function searchWorkspace(
+  query: string,
+  options?: { mode?: OrbytMode | 'all'; signal?: AbortSignal },
+  token?: string
+): Promise<SearchResultItem[]> {
+  if (!query || !query.trim()) {
+    return []
+  }
+  const params = new URLSearchParams()
+  params.set('q', query.trim())
+  if (options?.mode && options.mode !== 'all') {
+    params.set('mode', options.mode)
+  }
+
+  const res = await fetch(`/api/workspace/search?${params.toString()}`, {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    signal: options?.signal,
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to search workspace')
+  }
+  return data.results || []
+}
+
 

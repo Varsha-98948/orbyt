@@ -6,6 +6,8 @@ import { ResourceLinks } from './components/ResourceLinks'
 import { PageTreeView } from './components/PageTreeView'
 import { DashboardBuilder } from './components/widgets/DashboardBuilder'
 import { SidebarCustomizerModal } from './components/widgets/SidebarCustomizerModal'
+import { CommandPalette } from './components/CommandPalette'
+import { actionRegistry, type ActionContext } from './lib/actions'
 import {
   fetchUserWorkspace,
   fetchWorkspacePages,
@@ -24,6 +26,9 @@ import {
   createWorkspaceDeadline,
   updateWorkspaceDeadline,
   deleteWorkspaceDeadline,
+  fetchPageBlocks,
+  savePageBlocks,
+  type PageBlock,
   type UserProfile,
   type Workspace,
   type WorkspacePage,
@@ -89,6 +94,14 @@ export default function App() {
   // Page title inline editing state
   const [pageTitleDraft, setPageTitleDraft] = useState('')
   const titleDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Phase 5: Command Palette and Quick Action states
+  const [showCommandPalette, setShowCommandPalette] = useState(false)
+  const [commandPaletteQuery, setCommandPaletteQuery] = useState('')
+  const [showNewDeadlineModal, setShowNewDeadlineModal] = useState(false)
+  const [newDeadlineTitle, setNewDeadlineTitle] = useState('')
+  const [newDeadlineDueDate, setNewDeadlineDueDate] = useState('')
+  const [newDeadlineMode, setNewDeadlineMode] = useState<OrbytMode>(activeMode)
 
   // Initialize and verify session on load
   const loadSession = useCallback(async (tokenOverride?: string) => {
@@ -561,6 +574,167 @@ export default function App() {
     }
   }
 
+  // Phase 5: Action Registry Checklist Creation Handler
+  const handleCreateChecklistItem = useCallback(
+    async (content: string) => {
+      if (!selectedPage) {
+        alert('Please open or select a page first to add a checklist task.')
+        return
+      }
+      try {
+        const existing = await fetchPageBlocks(selectedPage.id, sessionToken || undefined)
+        const newBlock: PageBlock = {
+          id: `block-${Date.now()}`,
+          page_id: selectedPage.id,
+          type: 'checklist',
+          content: content || 'New checklist task',
+          properties: { checked: false },
+          position: existing.length,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }
+        await savePageBlocks(selectedPage.id, [...existing, newBlock], sessionToken || undefined)
+        const updatedTasks = await fetchWorkspaceTasks(sessionToken || undefined)
+        setTasks(updatedTasks)
+      } catch (err) {
+        console.error('Failed to create checklist item:', err)
+      }
+    },
+    [selectedPage, sessionToken]
+  )
+
+  // Phase 5: Central Action Context
+  const actionContext = useMemo<ActionContext>(
+    () => ({
+      activeMode,
+      selectedPage,
+      pages,
+      sessionToken,
+      userId: user?.id,
+      openCommandPalette: (query?: string) => {
+        setCommandPaletteQuery(query || '')
+        setShowCommandPalette(true)
+      },
+      closeCommandPalette: () => setShowCommandPalette(false),
+      openNewPageModal: (parentId?: string | null) => {
+        setNewPageParentId(parentId || null)
+        setShowNewPageModal(true)
+      },
+      openDeadlinesModal: () => {
+        setNewDeadlineTitle('')
+        const defaultDate = new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0]
+        setNewDeadlineDueDate(defaultDate)
+        setNewDeadlineMode(activeMode)
+        setShowNewDeadlineModal(true)
+      },
+      openDashboardCustomizer: () => {
+        setActiveSection('home')
+        setSelectedPage(null)
+      },
+      openSidebarCustomizer: () => setShowSidebarCustomizer(true),
+      openSettingsModal: () => {
+        setActiveSection('settings')
+        setSelectedPage(null)
+      },
+      switchMode: handleModeSwitch,
+      selectPage: handleSelectPageWithModeSync,
+      goToDashboard: () => {
+        setActiveSection('home')
+        setSelectedPage(null)
+      },
+      createChecklistItem: handleCreateChecklistItem,
+      notify: (msg) => alert(msg),
+    }),
+    [
+      activeMode,
+      selectedPage,
+      pages,
+      sessionToken,
+      user?.id,
+      handleModeSwitch,
+      handleSelectPageWithModeSync,
+      handleCreateChecklistItem,
+    ]
+  )
+
+  // Phase 5: Global Keyboard Shortcuts (Ctrl+K, Cmd+K, Alt+N, Alt+H, Alt+D, Alt+T, Alt+1-4)
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      // 1. Ctrl+K or Cmd+K: Always toggle Command Palette
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setShowCommandPalette((prev) => !prev)
+        return
+      }
+
+      // Check if typing in input, textarea, or contentEditable
+      const target = e.target as HTMLElement | null
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable ||
+          target.getAttribute('contenteditable') === 'true')
+
+      if (isTyping) {
+        return
+      }
+
+      // 2. Alt+N: Create Page in active mode
+      if (e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        actionRegistry.execute('page:create', actionContext)
+        return
+      }
+
+      // 3. Alt+H: Go to Dashboard
+      if (e.altKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault()
+        actionRegistry.execute('nav:go-dashboard', actionContext)
+        return
+      }
+
+      // 4. Alt+D: Open Deadlines / Target Milestones modal
+      if (e.altKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault()
+        actionRegistry.execute('task:create-deadline', actionContext)
+        return
+      }
+
+      // 5. Alt+T: Add Checklist task to active page
+      if (e.altKey && e.key.toLowerCase() === 't') {
+        e.preventDefault()
+        actionRegistry.execute('task:add-checklist-item', actionContext)
+        return
+      }
+
+      // 6. Alt+1 to Alt+4: Mode switching
+      if (e.altKey && e.key === '1') {
+        e.preventDefault()
+        actionRegistry.execute('mode:switch-work', actionContext)
+        return
+      }
+      if (e.altKey && e.key === '2') {
+        e.preventDefault()
+        actionRegistry.execute('mode:switch-personal', actionContext)
+        return
+      }
+      if (e.altKey && e.key === '3') {
+        e.preventDefault()
+        actionRegistry.execute('mode:switch-study', actionContext)
+        return
+      }
+      if (e.altKey && e.key === '4') {
+        e.preventDefault()
+        actionRegistry.execute('mode:switch-projects', actionContext)
+        return
+      }
+    }
+
+    window.addEventListener('keydown', handleGlobalKeyDown)
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown)
+  }, [actionContext])
+
   // Calculate breadcrumbs for currently selected page
   const breadcrumbTrail = useMemo(() => {
     if (!selectedPage) return []
@@ -661,7 +835,7 @@ export default function App() {
               <span className="mini-planet" />
             </div>
             <span className="brand-name">Orbyt</span>
-            <span className="phase-pill">Phase 4: Modes</span>
+            <span className="phase-pill">Phase 5: Command System</span>
           </div>
 
           <div className="workspace-badge" title="Persistent user workspace in Neon Postgres">
@@ -680,8 +854,8 @@ export default function App() {
               style={{
                 borderColor: activeMode === mode.id ? mode.color : 'transparent',
               }}
-              onClick={() => handleModeSwitch(mode.id)}
-              title={mode.description}
+              onClick={() => actionRegistry.execute(`mode:switch-${mode.id.toLowerCase()}`, actionContext)}
+              title={`${mode.description} (Alt+${MODES.indexOf(mode) + 1})`}
             >
               <span className="mode-icon">{mode.icon}</span>
               <span className="mode-label">{mode.label}</span>
@@ -695,11 +869,20 @@ export default function App() {
         <div className="header-right">
           <button
             type="button"
+            className="quick-search-trigger-btn"
+            onClick={() => actionRegistry.execute('nav:search-pages', actionContext)}
+            title="Search workspace or run commands (Ctrl+K)"
+          >
+            <span>🔍</span>
+            <span>Search or jump to...</span>
+            <kbd>Ctrl+K</kbd>
+          </button>
+
+          <button
+            type="button"
             className="quick-add-btn"
-            onClick={() => {
-              setNewPageParentId(null)
-              setShowNewPageModal(true)
-            }}
+            onClick={() => actionRegistry.execute('page:create', actionContext)}
+            title="Create page in active mode (Alt+N)"
           >
             + New Page
           </button>
@@ -1426,6 +1609,102 @@ export default function App() {
                   disabled={creatingPage || !newPageTitle.trim()}
                 >
                   {creatingPage ? 'Creating...' : 'Create Page'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* PHASE 5: COMMAND PALETTE */}
+      <CommandPalette
+        isOpen={showCommandPalette}
+        onClose={() => setShowCommandPalette(false)}
+        context={actionContext}
+        registry={actionRegistry}
+        initialQuery={commandPaletteQuery}
+      />
+
+      {/* PHASE 5: CREATE TARGET MILESTONE / DEADLINE MODAL */}
+      {showNewDeadlineModal && (
+        <div className="modal-backdrop" onClick={() => setShowNewDeadlineModal(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Add Target Milestone / Task</h3>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setShowNewDeadlineModal(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault()
+                if (!newDeadlineTitle.trim() || !newDeadlineDueDate) return
+                await handleAddDeadline(newDeadlineTitle.trim(), newDeadlineDueDate, newDeadlineMode)
+                setShowNewDeadlineModal(false)
+              }}
+              className="modal-form"
+            >
+              <div className="form-group">
+                <label htmlFor="deadline-title">Milestone Title</label>
+                <input
+                  id="deadline-title"
+                  type="text"
+                  placeholder="e.g., Deploy Production Build, Submit Literature Review..."
+                  value={newDeadlineTitle}
+                  onChange={(e) => setNewDeadlineTitle(e.target.value)}
+                  required
+                  autoFocus
+                  className="modal-input"
+                />
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="deadline-date">Target Due Date</label>
+                <input
+                  id="deadline-date"
+                  type="date"
+                  value={newDeadlineDueDate}
+                  onChange={(e) => setNewDeadlineDueDate(e.target.value)}
+                  required
+                  className="modal-input"
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Mode</label>
+                <div className="modal-mode-select">
+                  {MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className={`modal-mode-pill ${newDeadlineMode === m.id ? 'active' : ''}`}
+                      onClick={() => setNewDeadlineMode(m.id)}
+                    >
+                      {m.icon} {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  onClick={() => setShowNewDeadlineModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="primary-btn"
+                  disabled={!newDeadlineTitle.trim() || !newDeadlineDueDate}
+                >
+                  Create Milestone
                 </button>
               </div>
             </form>

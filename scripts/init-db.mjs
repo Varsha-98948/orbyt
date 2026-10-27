@@ -142,6 +142,12 @@ async function init() {
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_interface_user_id ON public.workspace_interface_settings(user_id);`);
   await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_deadlines_user_id ON public.workspace_deadlines(user_id);`);
 
+  // Phase 5: Search optimization indexes
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_user_title ON public.workspace_pages(user_id, title);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_blocks_user_type ON public.workspace_page_blocks(user_id, type);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_deadlines_user_title ON public.workspace_deadlines(user_id, title);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_links_user_title ON public.workspace_page_links(user_id, title);`);
+
   // Phase 4 Non-destructive migration: map legacy starter modes Build -> Projects and Focus -> Work
   await sql.query(`UPDATE public.workspace_pages SET mode = 'Projects' WHERE mode = 'Build';`);
   await sql.query(`UPDATE public.workspace_pages SET mode = 'Work' WHERE mode = 'Focus';`);

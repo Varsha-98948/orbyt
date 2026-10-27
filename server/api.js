@@ -397,6 +397,12 @@ async function ensureSchema(sql) {
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_interface_user_id ON public.workspace_interface_settings(user_id);`);
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_deadlines_user_id ON public.workspace_deadlines(user_id);`);
 
+    // Phase 5: Search optimization indexes
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_pages_user_title ON public.workspace_pages(user_id, title);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_blocks_user_type ON public.workspace_page_blocks(user_id, type);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_deadlines_user_title ON public.workspace_deadlines(user_id, title);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_page_links_user_title ON public.workspace_page_links(user_id, title);`);
+
     // Phase 4 Non-destructive migration: map legacy starter modes Build -> Projects and Focus -> Work
     await sql.query(`UPDATE public.workspace_pages SET mode = 'Projects' WHERE mode = 'Build';`);
     await sql.query(`UPDATE public.workspace_pages SET mode = 'Work' WHERE mode = 'Focus';`);
@@ -852,6 +858,170 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       }
 
       sendJson(res, 200, { ok: true, settings: resetRows[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/search: Global search across pages, blocks, tasks, deadlines, links
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/search' && req.method === 'GET') {
+      const params = new URLSearchParams(queryString || '');
+      const rawQuery = params.get('q') || '';
+      const queryTrimmed = rawQuery.trim();
+      const modeFilter = params.get('mode');
+
+      if (!queryTrimmed) {
+        sendJson(res, 200, { ok: true, results: [], total: 0 });
+        return true;
+      }
+
+      // Sanitize LIKE query: escape %, _, and \
+      const escapedLike = `%${queryTrimmed.replace(/[%_\\]/g, '\\$&')}%`;
+
+      const results = [];
+
+      // 1. Search Pages (by title)
+      let pagesSql = `
+        SELECT id, workspace_id, title, icon, mode, COALESCE(pinned, FALSE) as pinned, updated_at
+        FROM public.workspace_pages
+        WHERE user_id = $1 AND title ILIKE $2
+      `;
+      const pagesParams = [user.id, escapedLike];
+      if (modeFilter && typeof modeFilter === 'string' && modeFilter.trim() && modeFilter.trim() !== 'all') {
+        pagesSql += ` AND mode = $3`;
+        pagesParams.push(modeFilter.trim());
+      }
+      pagesSql += ` ORDER BY updated_at DESC LIMIT 12;`;
+
+      const pageRows = await sql.query(pagesSql, pagesParams);
+      for (const row of pageRows) {
+        results.push({
+          id: `page-${row.id}`,
+          rawId: row.id,
+          type: 'page',
+          title: row.title,
+          subtitle: `Page in ${row.mode}${row.pinned ? ' • Pinned' : ''}`,
+          mode: row.mode,
+          pageId: row.id,
+          icon: row.icon || '📄',
+          updatedAt: row.updated_at,
+        });
+      }
+
+      // 2. Search Page Content & Checklists/Tasks (by block content)
+      let blocksSql = `
+        SELECT b.id, b.page_id, b.type, b.content, b.properties, b.updated_at,
+               p.title as page_title, p.icon as page_icon, p.mode as page_mode
+        FROM public.workspace_page_blocks b
+        JOIN public.workspace_pages p ON b.page_id = p.id
+        WHERE b.user_id = $1 AND p.user_id = $1 AND b.content ILIKE $2
+      `;
+      const blocksParams = [user.id, escapedLike];
+      if (modeFilter && typeof modeFilter === 'string' && modeFilter.trim() && modeFilter.trim() !== 'all') {
+        blocksSql += ` AND p.mode = $3`;
+        blocksParams.push(modeFilter.trim());
+      }
+      blocksSql += ` ORDER BY b.updated_at DESC LIMIT 20;`;
+
+      const blockRows = await sql.query(blocksSql, blocksParams);
+      for (const b of blockRows) {
+        const isChecklist = b.type === 'checklist';
+        const checked = b.properties?.checked === true;
+
+        // Extract a clean snippet around matching text
+        const contentStr = b.content || '';
+        const matchIdx = contentStr.toLowerCase().indexOf(queryTrimmed.toLowerCase());
+        let snippet = contentStr;
+        if (contentStr.length > 90) {
+          const start = Math.max(0, matchIdx - 25);
+          const end = Math.min(contentStr.length, matchIdx + queryTrimmed.length + 45);
+          snippet = (start > 0 ? '…' : '') + contentStr.slice(start, end) + (end < contentStr.length ? '…' : '');
+        }
+
+        results.push({
+          id: `block-${b.id}`,
+          rawId: b.id,
+          type: isChecklist ? 'task' : 'content',
+          title: isChecklist ? (b.content || 'Untitled checklist task') : (b.page_title || 'Note'),
+          subtitle: isChecklist
+            ? `${checked ? 'Completed task' : 'Task'} on "${b.page_title}" (${b.page_mode})`
+            : `Content match in "${b.page_title}" (${b.page_mode})`,
+          snippet: isChecklist ? undefined : snippet,
+          mode: b.page_mode,
+          pageId: b.page_id,
+          icon: isChecklist ? (checked ? '☑' : '☐') : (b.page_icon || '📝'),
+          checked: isChecklist ? checked : undefined,
+          updatedAt: b.updated_at,
+        });
+      }
+
+      // 3. Search Deadlines & Milestones (by title)
+      let deadlinesSql = `
+        SELECT id, workspace_id, title, due_date, mode, status, updated_at
+        FROM public.workspace_deadlines
+        WHERE user_id = $1 AND title ILIKE $2
+      `;
+      const deadlinesParams = [user.id, escapedLike];
+      if (modeFilter && typeof modeFilter === 'string' && modeFilter.trim() && modeFilter.trim() !== 'all') {
+        deadlinesSql += ` AND mode = $3`;
+        deadlinesParams.push(modeFilter.trim());
+      }
+      deadlinesSql += ` ORDER BY due_date ASC LIMIT 10;`;
+
+      const deadlineRows = await sql.query(deadlinesSql, deadlinesParams);
+      for (const d of deadlineRows) {
+        results.push({
+          id: `deadline-${d.id}`,
+          rawId: d.id,
+          type: 'deadline',
+          title: d.title,
+          subtitle: `Target milestone • Due ${d.due_date} • ${d.status} (${d.mode})`,
+          mode: d.mode,
+          icon: '🎯',
+          dueDate: d.due_date,
+          status: d.status,
+          updatedAt: d.updated_at,
+        });
+      }
+
+      // 4. Search Resource Links (by title or url)
+      let linksSql = `
+        SELECT l.id, l.page_id, l.title, l.url, l.updated_at,
+               p.title as page_title, p.icon as page_icon, p.mode as page_mode
+        FROM public.workspace_page_links l
+        JOIN public.workspace_pages p ON l.page_id = p.id
+        WHERE l.user_id = $1 AND p.user_id = $1 AND (l.title ILIKE $2 OR l.url ILIKE $2)
+      `;
+      const linksParams = [user.id, escapedLike];
+      if (modeFilter && typeof modeFilter === 'string' && modeFilter.trim() && modeFilter.trim() !== 'all') {
+        linksSql += ` AND p.mode = $3`;
+        linksParams.push(modeFilter.trim());
+      }
+      linksSql += ` ORDER BY l.updated_at DESC LIMIT 10;`;
+
+      const linkRows = await sql.query(linksSql, linksParams);
+      for (const l of linkRows) {
+        results.push({
+          id: `link-${l.id}`,
+          rawId: l.id,
+          type: 'link',
+          title: l.title,
+          subtitle: `Resource link on "${l.page_title}" (${l.page_mode})`,
+          snippet: l.url,
+          mode: l.page_mode,
+          pageId: l.page_id,
+          url: l.url,
+          icon: '🔗',
+          updatedAt: l.updated_at,
+        });
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        query: queryTrimmed,
+        results,
+        total: results.length,
+      });
       return true;
     }
 
