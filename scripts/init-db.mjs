@@ -165,7 +165,52 @@ async function init() {
       );
   `);
 
-  console.log('Schema created and migrated successfully for Phase 1, Phase 2, Phase 3 & Phase 4 (Modes)!');
+  // Phase 6: Automation Recipes table
+  await sql.query(`
+    CREATE TABLE IF NOT EXISTS public.workspace_recipes (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      mode TEXT NOT NULL DEFAULT 'Personal',
+      enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      trigger_type TEXT NOT NULL DEFAULT 'manual',
+      trigger_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+      conditions JSONB NOT NULL DEFAULT '[]'::jsonb,
+      actions JSONB NOT NULL DEFAULT '[]'::jsonb,
+      failure_policy TEXT NOT NULL DEFAULT 'stop',
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+
+  // Phase 6: Automation Recipe Runs (Execution History) table
+  await sql.query(`
+    CREATE TABLE IF NOT EXISTS public.workspace_recipe_runs (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      recipe_id UUID NOT NULL REFERENCES public.workspace_recipes(id) ON DELETE CASCADE,
+      workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'running',
+      trigger_type TEXT NOT NULL DEFAULT 'manual',
+      mode TEXT NOT NULL DEFAULT 'Personal',
+      started_at TIMESTAMPTZ DEFAULT NOW(),
+      finished_at TIMESTAMPTZ,
+      duration_ms INTEGER DEFAULT 0,
+      step_results JSONB NOT NULL DEFAULT '[]'::jsonb,
+      error_message TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipes_user_id ON public.workspace_recipes(user_id);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipes_mode ON public.workspace_recipes(user_id, mode);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipe_runs_recipe_id ON public.workspace_recipe_runs(recipe_id);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipe_runs_user_id ON public.workspace_recipe_runs(user_id);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipe_runs_status ON public.workspace_recipe_runs(status);`);
+
+  console.log('Schema created and migrated successfully for Phase 1 - Phase 6 (Automation Recipes)!');
 }
 
 init().catch((err) => {

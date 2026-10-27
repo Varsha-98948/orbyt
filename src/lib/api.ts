@@ -669,4 +669,212 @@ export async function searchWorkspace(
   return data.results || []
 }
 
+// ============================================================================
+// Phase 6: Automation Recipes Types & API Client
+// ============================================================================
+
+export type RecipeTriggerType = 'manual' | 'scheduled'
+export type RecipeFailurePolicy = 'stop' | 'continue'
+
+export interface RecipeCondition {
+  field: 'always' | 'mode' | 'page_count' | 'pending_deadlines' | 'day_of_week'
+  operator: 'equals' | 'gt' | 'gte' | 'is'
+  value?: string | number
+}
+
+export interface RecipeActionStep {
+  action_id: string
+  params: Record<string, unknown>
+  continue_on_error?: boolean
+}
+
+export interface WorkspaceRecipe {
+  id: string
+  workspace_id: string
+  user_id: string
+  name: string
+  description?: string
+  mode: OrbytMode
+  enabled: boolean
+  trigger_type: RecipeTriggerType
+  trigger_config?: Record<string, unknown>
+  conditions: RecipeCondition[]
+  actions: RecipeActionStep[]
+  failure_policy: RecipeFailurePolicy
+  created_at: string
+  updated_at: string
+  last_run_id?: string
+  last_run_status?: 'running' | 'success' | 'failed' | 'stopped'
+  last_run_started_at?: string
+  last_run_finished_at?: string
+  last_run_duration_ms?: number
+  last_run_error?: string
+}
+
+export interface StepExecutionResult {
+  stepIndex: number
+  actionId: string
+  status: 'success' | 'failed' | 'skipped'
+  durationMs: number
+  message?: string
+  error?: string
+  result?: unknown
+}
+
+export interface WorkspaceRecipeRun {
+  id: string
+  recipe_id: string
+  recipe_name?: string
+  workspace_id: string
+  user_id: string
+  status: 'running' | 'success' | 'failed' | 'stopped'
+  trigger_type: RecipeTriggerType
+  mode: OrbytMode
+  started_at: string
+  finished_at?: string
+  duration_ms?: number
+  step_results: StepExecutionResult[]
+  error_message?: string
+  created_at: string
+}
+
+export async function fetchWorkspaceRecipes(
+  mode?: OrbytMode | 'all',
+  token?: string
+): Promise<WorkspaceRecipe[]> {
+  const url = mode && mode !== 'all'
+    ? `/api/workspace/recipes?mode=${encodeURIComponent(mode)}`
+    : '/api/workspace/recipes'
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to fetch automation recipes')
+  }
+  return data.recipes || []
+}
+
+export async function createWorkspaceRecipe(
+  recipe: Partial<WorkspaceRecipe>,
+  token?: string
+): Promise<WorkspaceRecipe> {
+  const res = await fetch('/api/workspace/recipes', {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify(recipe),
+  })
+  const data = await res.json()
+  if (!data.ok || !data.recipe) {
+    throw new Error(data.error || 'Failed to create automation recipe')
+  }
+  return data.recipe
+}
+
+export async function updateWorkspaceRecipe(
+  id: string,
+  updates: Partial<WorkspaceRecipe>,
+  token?: string
+): Promise<WorkspaceRecipe> {
+  const res = await fetch(`/api/workspace/recipes/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify(updates),
+  })
+  const data = await res.json()
+  if (!data.ok || !data.recipe) {
+    throw new Error(data.error || 'Failed to update automation recipe')
+  }
+  return data.recipe
+}
+
+export async function duplicateWorkspaceRecipe(
+  id: string,
+  token?: string
+): Promise<WorkspaceRecipe> {
+  const res = await fetch(`/api/workspace/recipes/${encodeURIComponent(id)}/duplicate`, {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok || !data.recipe) {
+    throw new Error(data.error || 'Failed to duplicate automation recipe')
+  }
+  return data.recipe
+}
+
+export async function deleteWorkspaceRecipe(
+  id: string,
+  token?: string
+): Promise<void> {
+  const res = await fetch(`/api/workspace/recipes/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to delete automation recipe')
+  }
+}
+
+export async function runWorkspaceRecipe(
+  id: string,
+  token?: string
+): Promise<{
+  ok: boolean
+  run: WorkspaceRecipeRun
+  success: boolean
+  stopped?: boolean
+  message?: string
+  error?: string
+}> {
+  const res = await fetch(`/api/workspace/recipes/${encodeURIComponent(id)}/run`, {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to execute automation recipe')
+  }
+  return data
+}
+
+export async function fetchRecipeRuns(
+  recipeId: string,
+  token?: string
+): Promise<WorkspaceRecipeRun[]> {
+  const res = await fetch(`/api/workspace/recipes/${encodeURIComponent(recipeId)}/runs`, {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to fetch recipe runs')
+  }
+  return data.runs || []
+}
+
+export async function fetchGlobalRecipeRuns(
+  token?: string
+): Promise<WorkspaceRecipeRun[]> {
+  const res = await fetch('/api/workspace/recipe-runs', {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to fetch execution history')
+  }
+  return data.runs || []
+}
+
 

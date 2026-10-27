@@ -7,7 +7,8 @@ import { PageTreeView } from './components/PageTreeView'
 import { DashboardBuilder } from './components/widgets/DashboardBuilder'
 import { SidebarCustomizerModal } from './components/widgets/SidebarCustomizerModal'
 import { CommandPalette } from './components/CommandPalette'
-import { actionRegistry, type ActionContext } from './lib/actions'
+import { AutomationsManager } from './components/AutomationsManager'
+import { actionRegistry, safeOpenExternalTool, type ActionContext } from './lib/actions'
 import {
   fetchUserWorkspace,
   fetchWorkspacePages,
@@ -28,6 +29,8 @@ import {
   deleteWorkspaceDeadline,
   fetchPageBlocks,
   savePageBlocks,
+  fetchWorkspaceRecipes,
+  runWorkspaceRecipe,
   type PageBlock,
   type UserProfile,
   type Workspace,
@@ -38,6 +41,7 @@ import {
   type SidebarPreferences,
   type WorkspaceTask,
   type WorkspaceDeadline,
+  type WorkspaceRecipe,
 } from './lib/api'
 import './App.css'
 
@@ -103,6 +107,10 @@ export default function App() {
   const [newDeadlineDueDate, setNewDeadlineDueDate] = useState('')
   const [newDeadlineMode, setNewDeadlineMode] = useState<OrbytMode>(activeMode)
 
+  // Phase 6: Automation Recipes state
+  const [recipes, setRecipes] = useState<WorkspaceRecipe[]>([])
+  const [initialOpenCreateRecipe, setInitialOpenCreateRecipe] = useState(false)
+
   // Initialize and verify session on load
   const loadSession = useCallback(async (tokenOverride?: string) => {
     setSessionLoading(true)
@@ -151,11 +159,19 @@ export default function App() {
         } catch (e) {
           console.warn('Deadlines load fallback:', e)
         }
+
+        try {
+          const loadedRecipes = await fetchWorkspaceRecipes('all', token)
+          setRecipes(loadedRecipes)
+        } catch (e) {
+          console.warn('Recipes load fallback:', e)
+        }
       } else {
         setUser(null)
         setWorkspace(null)
         setSessionToken(null)
         setInterfaceSettings(null)
+        setRecipes([])
       }
     } catch (err) {
       console.error('Session load error:', err)
@@ -603,7 +619,47 @@ export default function App() {
     [selectedPage, sessionToken]
   )
 
-  // Phase 5: Central Action Context
+  // Phase 6: Run Recipe execution handler (used by both UI and Command Palette)
+  const handleRunRecipe = useCallback(
+    async (recipeId: string) => {
+      const target = recipes.find((r) => r.id === recipeId)
+      try {
+        const res = await runWorkspaceRecipe(recipeId, sessionToken || undefined)
+        if (res.run?.step_results) {
+          for (const step of res.run.step_results) {
+            if (step.status === 'success' && step.result && typeof step.result === 'object') {
+              const resObj = step.result as Record<string, unknown>
+              if (resObj.clientDispatch === 'open_external_tool' && typeof resObj.toolId === 'string') {
+                safeOpenExternalTool(resObj.toolId)
+              }
+              if (resObj.activeMode && typeof resObj.activeMode === 'string') {
+                await handleModeSwitch(resObj.activeMode as OrbytMode)
+              }
+            }
+          }
+        }
+        await Promise.all([
+          loadPages(),
+          fetchWorkspaceDeadlines(sessionToken || undefined).then(setDeadlines).catch(() => {}),
+          fetchWorkspaceTasks(sessionToken || undefined).then(setTasks).catch(() => {}),
+          fetchWorkspaceRecipes('all', sessionToken || undefined).then(setRecipes).catch(() => {}),
+        ])
+        if (res.stopped) {
+          alert(`Automation recipe stopped: ${res.message}`)
+        } else if (res.success) {
+          alert(`Automation recipe "${target?.name || 'Recipe'}" executed successfully!`)
+        } else {
+          alert(`Automation recipe "${target?.name || 'Recipe'}" completed with errors. Check Automations tab.`)
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Execution failed'
+        alert(`Automation run failed: ${msg}`)
+      }
+    },
+    [recipes, sessionToken, handleModeSwitch, loadPages]
+  )
+
+  // Phase 5 & 6: Central Action Context
   const actionContext = useMemo<ActionContext>(
     () => ({
       activeMode,
@@ -644,6 +700,16 @@ export default function App() {
       },
       createChecklistItem: handleCreateChecklistItem,
       notify: (msg) => alert(msg),
+      openAutomationsView: () => {
+        setActiveSection('automations')
+        setSelectedPage(null)
+      },
+      openCreateRecipeModal: () => {
+        setActiveSection('automations')
+        setSelectedPage(null)
+        setInitialOpenCreateRecipe(true)
+      },
+      runRecipe: handleRunRecipe,
     }),
     [
       activeMode,
@@ -654,10 +720,38 @@ export default function App() {
       handleModeSwitch,
       handleSelectPageWithModeSync,
       handleCreateChecklistItem,
+      handleRunRecipe,
     ]
   )
 
-  // Phase 5: Global Keyboard Shortcuts (Ctrl+K, Cmd+K, Alt+N, Alt+H, Alt+D, Alt+T, Alt+1-4)
+  // Phase 6: Dynamically register active recipes in action registry so they are directly runnable from Command Palette
+  useEffect(() => {
+    const registeredIds: string[] = []
+    for (const recipe of recipes) {
+      if (recipe.enabled) {
+        const actionId = `automation:recipe-${recipe.id}`
+        registeredIds.push(actionId)
+        actionRegistry.register({
+          id: actionId,
+          label: `Run Recipe: ${recipe.name}`,
+          description: recipe.description || `Execute ${recipe.actions.length} action steps in ${recipe.mode}`,
+          category: 'automation',
+          icon: '⚡',
+          keywords: ['recipe', 'automation', 'run', recipe.name.toLowerCase()],
+          run: async () => {
+            await handleRunRecipe(recipe.id)
+          },
+        })
+      }
+    }
+    return () => {
+      for (const id of registeredIds) {
+        actionRegistry.unregister(id)
+      }
+    }
+  }, [recipes, handleRunRecipe])
+
+  // Phase 5: Global Keyboard Shortcuts (Ctrl+K, Cmd+K, Alt+N, Alt+H, Alt+D, Alt+T, Alt+A, Alt+1-4)
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       // 1. Ctrl+K or Cmd+K: Always toggle Command Palette
@@ -708,7 +802,14 @@ export default function App() {
         return
       }
 
-      // 6. Alt+1 to Alt+4: Mode switching
+      // 6. Alt+A: Open Automations View
+      if (e.altKey && (e.key === 'a' || e.key === 'A')) {
+        e.preventDefault()
+        actionRegistry.execute('automation:open-view', actionContext)
+        return
+      }
+
+      // 7. Alt+1 to Alt+4: Mode switching
       if (e.altKey && e.key === '1') {
         e.preventDefault()
         actionRegistry.execute('mode:switch-work', actionContext)
@@ -1373,36 +1474,32 @@ export default function App() {
             </div>
           )}
 
-          {/* AUTOMATIONS (COMING SOON) */}
+          {/* AUTOMATIONS (PHASE 6) */}
           {activeSection === 'automations' && (
-            <div className="placeholder-view">
-              <div className="placeholder-card">
-                <div className="placeholder-icon">⚡</div>
-                <h2>Orbyt Automations (Upcoming)</h2>
-                <p className="placeholder-description">
-                  Workflow automations, background triggers, and scheduled jobs integrate on top of your private Neon Postgres data engine.
-                </p>
-
-                <div className="feature-preview-grid">
-                  <div className="preview-item">
-                    <h4>⏱️ Scheduled Triggers</h4>
-                    <p>Cron-based triggers running serverless Neon functions close to your data.</p>
-                  </div>
-                  <div className="preview-item">
-                    <h4>📦 Object Storage Webhooks</h4>
-                    <p>Automated events dispatched on file upload or storage state changes.</p>
-                  </div>
-                  <div className="preview-item">
-                    <h4>🤖 Agentic Workflows</h4>
-                    <p>Integrated LLM gateway routing and background task automation.</p>
-                  </div>
-                </div>
-
-                <div className="placeholder-status-badge">
-                  <span>Workspace Status: Private & Connected</span>
-                </div>
-              </div>
-            </div>
+            <AutomationsManager
+              sessionToken={sessionToken}
+              activeMode={activeMode}
+              pages={pages}
+              deadlines={deadlines}
+              onRefreshData={() => {
+                loadPages()
+                fetchWorkspaceDeadlines(sessionToken || undefined).then(setDeadlines).catch(() => {})
+                fetchWorkspaceTasks(sessionToken || undefined).then(setTasks).catch(() => {})
+                fetchWorkspaceRecipes('all', sessionToken || undefined).then(setRecipes).catch(() => {})
+              }}
+              onModeSwitch={handleModeSwitch}
+              notify={(msg, type) => {
+                if (type === 'error') {
+                  alert(`Error: ${msg}`)
+                } else if (type === 'warning') {
+                  alert(`Warning: ${msg}`)
+                } else {
+                  console.log(`[Notification ${type}]:`, msg)
+                }
+              }}
+              initialOpenCreate={initialOpenCreateRecipe}
+              onResetInitialOpenCreate={() => setInitialOpenCreateRecipe(false)}
+            />
           )}
 
           {/* SETTINGS SECTION */}

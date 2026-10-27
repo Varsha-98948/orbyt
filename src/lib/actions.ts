@@ -7,6 +7,7 @@ export type ActionCategory =
   | 'navigation'
   | 'tool'
   | 'view'
+  | 'automation'
 
 export interface ActionContext {
   activeMode: OrbytMode
@@ -28,6 +29,10 @@ export interface ActionContext {
   createPage?: (title?: string, mode?: OrbytMode, parentId?: string | null) => Promise<WorkspacePage | null>
   createChecklistItem?: (content: string) => Promise<void> | void
   notify?: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void
+  // Phase 6 Automations
+  openAutomationsView?: () => void
+  openCreateRecipeModal?: () => void
+  runRecipe?: (recipeId: string) => Promise<void>
 }
 
 export interface ActionDefinition {
@@ -304,6 +309,42 @@ export class ActionRegistry {
       run: (ctx) => {
         ctx.closeCommandPalette()
         ctx.openSettingsModal()
+      },
+    })
+
+    // 7. Automation actions (Phase 6)
+    this.register({
+      id: 'automation:open-view',
+      label: 'Open Automations & Recipes',
+      description: 'Build, manage, and run automated routines and multi-step workflows',
+      category: 'automation',
+      shortcut: 'Alt+A',
+      icon: '⚡',
+      keywords: ['automation', 'recipe', 'workflow', 'routine', 'trigger', 'run', 'recipes'],
+      run: (ctx) => {
+        ctx.closeCommandPalette()
+        if (ctx.openAutomationsView) {
+          ctx.openAutomationsView()
+        } else {
+          ctx.notify?.('Opening Automations view...', 'info')
+        }
+      },
+    })
+
+    this.register({
+      id: 'automation:create-recipe',
+      label: 'Create Automation Recipe',
+      description: 'Build a new automation with custom triggers, conditions, and actions',
+      category: 'automation',
+      icon: '✨',
+      keywords: ['new automation', 'create recipe', 'add automation', 'workflow builder'],
+      run: (ctx) => {
+        ctx.closeCommandPalette()
+        if (ctx.openCreateRecipeModal) {
+          ctx.openCreateRecipeModal()
+        } else if (ctx.openAutomationsView) {
+          ctx.openAutomationsView()
+        }
       },
     })
   }

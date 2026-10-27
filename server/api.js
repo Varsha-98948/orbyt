@@ -420,6 +420,51 @@ async function ensureSchema(sql) {
         );
     `);
 
+    // Phase 6: Automation Recipes table
+    await sql.query(`
+      CREATE TABLE IF NOT EXISTS public.workspace_recipes (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
+        user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        mode TEXT NOT NULL DEFAULT 'Personal',
+        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        trigger_type TEXT NOT NULL DEFAULT 'manual',
+        trigger_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+        conditions JSONB NOT NULL DEFAULT '[]'::jsonb,
+        actions JSONB NOT NULL DEFAULT '[]'::jsonb,
+        failure_policy TEXT NOT NULL DEFAULT 'stop',
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+
+    // Phase 6: Automation Recipe Runs (Execution History) table
+    await sql.query(`
+      CREATE TABLE IF NOT EXISTS public.workspace_recipe_runs (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        recipe_id UUID NOT NULL REFERENCES public.workspace_recipes(id) ON DELETE CASCADE,
+        workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
+        user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        status TEXT NOT NULL DEFAULT 'running',
+        trigger_type TEXT NOT NULL DEFAULT 'manual',
+        mode TEXT NOT NULL DEFAULT 'Personal',
+        started_at TIMESTAMPTZ DEFAULT NOW(),
+        finished_at TIMESTAMPTZ,
+        duration_ms INTEGER DEFAULT 0,
+        step_results JSONB NOT NULL DEFAULT '[]'::jsonb,
+        error_message TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipes_user_id ON public.workspace_recipes(user_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipes_mode ON public.workspace_recipes(user_id, mode);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipe_runs_recipe_id ON public.workspace_recipe_runs(recipe_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipe_runs_user_id ON public.workspace_recipe_runs(user_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipe_runs_status ON public.workspace_recipe_runs(status);`);
+
     schemaChecked = true;
   } catch (err) {
     console.error('ensureSchema execution error:', err);
@@ -1645,6 +1690,732 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       );
 
       sendJson(res, 200, { ok: true, page: updated[0] });
+      return true;
+    }
+
+    // ========================================================================
+    // PHASE 6: AUTOMATION RECIPES & EXECUTION ENGINE
+    // ========================================================================
+
+    const ALLOWED_EXTERNAL_TOOLS = new Set([
+      'tool:github',
+      'tool:neon-console',
+      'tool:google-calendar',
+      'tool:documentation'
+    ]);
+
+    const ALLOWED_ACTION_IDS = new Set([
+      'page:create',
+      'page:pin',
+      'task:create-deadline',
+      'task:add-checklist-item',
+      'task:toggle-status',
+      'mode:switch',
+      'tool:open'
+    ]);
+
+    // ----------------------------------------------------
+    // GET /api/workspace/recipes: List user recipes
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/recipes' && req.method === 'GET') {
+      const parsedParams = new URLSearchParams(queryString || '');
+      const filterMode = parsedParams.get('mode');
+
+      let query = `
+        SELECT r.id, r.workspace_id, r.user_id, r.name, r.description, r.mode, r.enabled,
+               r.trigger_type, r.trigger_config, r.conditions, r.actions, r.failure_policy,
+               r.created_at, r.updated_at,
+               run.id AS last_run_id, run.status AS last_run_status, run.started_at AS last_run_started_at,
+               run.finished_at AS last_run_finished_at, run.duration_ms AS last_run_duration_ms,
+               run.error_message AS last_run_error
+        FROM public.workspace_recipes r
+        LEFT JOIN LATERAL (
+          SELECT id, status, started_at, finished_at, duration_ms, error_message
+          FROM public.workspace_recipe_runs
+          WHERE recipe_id = r.id
+          ORDER BY started_at DESC
+          LIMIT 1
+        ) run ON true
+        WHERE r.user_id = $1
+      `;
+      const queryParams = [user.id];
+
+      if (filterMode && filterMode !== 'all') {
+        query += ` AND r.mode = $2`;
+        queryParams.push(filterMode);
+      }
+
+      query += ` ORDER BY r.created_at DESC;`;
+
+      const rows = await sql.query(query, queryParams);
+      sendJson(res, 200, { ok: true, recipes: rows || [] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/recipes: Create recipe
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/recipes' && req.method === 'POST') {
+      const wsRows = await sql.query(`SELECT id FROM public.workspaces WHERE user_id = $1 LIMIT 1;`, [user.id]);
+      if (!wsRows || wsRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'User workspace not found' });
+        return true;
+      }
+      const workspaceId = wsRows[0].id;
+
+      const bodyStr = await readBody(req);
+      const {
+        name,
+        description = '',
+        mode = 'Personal',
+        enabled = true,
+        trigger_type = 'manual',
+        trigger_config = {},
+        conditions = [],
+        actions = [],
+        failure_policy = 'stop'
+      } = JSON.parse(bodyStr || '{}');
+
+      if (!name || typeof name !== 'string' || !name.trim()) {
+        sendJson(res, 400, { ok: false, error: 'Recipe name is required and cannot be empty.' });
+        return true;
+      }
+      const trimmedName = name.trim().slice(0, 100);
+      const safeDesc = typeof description === 'string' ? description.trim().slice(0, 500) : '';
+      const safeMode = typeof mode === 'string' && mode.trim() ? mode.trim().slice(0, 50) : 'Personal';
+      const safeTrigger = trigger_type === 'scheduled' ? 'scheduled' : 'manual';
+      const safePolicy = failure_policy === 'continue' ? 'continue' : 'stop';
+
+      if (!Array.isArray(actions) || actions.length === 0) {
+        sendJson(res, 400, { ok: false, error: 'Recipe must include at least one action step.' });
+        return true;
+      }
+      if (actions.length > 10) {
+        sendJson(res, 400, { ok: false, error: 'Recipes are limited to a maximum of 10 action steps.' });
+        return true;
+      }
+
+      // Validate each action step
+      for (let i = 0; i < actions.length; i++) {
+        const act = actions[i];
+        const actId = act.action_id || act.id;
+        if (!actId || !ALLOWED_ACTION_IDS.has(actId)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: `Invalid action step ${i + 1}: unknown or unauthorized action '${actId}'.`
+          });
+          return true;
+        }
+        if (actId === 'tool:open') {
+          const toolId = act.params?.tool_id;
+          if (!ALLOWED_EXTERNAL_TOOLS.has(toolId)) {
+            sendJson(res, 400, {
+              ok: false,
+              error: `Invalid action step ${i + 1}: unapproved tool '${toolId}'.`
+            });
+            return true;
+          }
+        }
+      }
+
+      // Validate conditions
+      const safeConditions = Array.isArray(conditions) ? conditions.slice(0, 5) : [];
+
+      const inserted = await sql.query(
+        `INSERT INTO public.workspace_recipes
+         (workspace_id, user_id, name, description, mode, enabled, trigger_type, trigger_config, conditions, actions, failure_policy)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11)
+         RETURNING *;`,
+        [
+          workspaceId,
+          user.id,
+          trimmedName,
+          safeDesc,
+          safeMode,
+          !!enabled,
+          safeTrigger,
+          JSON.stringify(trigger_config || {}),
+          JSON.stringify(safeConditions),
+          JSON.stringify(actions),
+          safePolicy
+        ]
+      );
+
+      sendJson(res, 201, { ok: true, recipe: inserted[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/recipes/:id/duplicate: Duplicate recipe
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/recipes/') && pathname.endsWith('/duplicate') && req.method === 'POST') {
+      const recipeId = pathname.replace('/api/workspace/recipes/', '').replace('/duplicate', '').trim();
+
+      const existingRows = await sql.query(
+        `SELECT * FROM public.workspace_recipes WHERE id = $1 AND user_id = $2 LIMIT 1;`,
+        [recipeId, user.id]
+      );
+      if (!existingRows || existingRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Recipe not found or access denied.' });
+        return true;
+      }
+      const orig = existingRows[0];
+      const dupName = `Copy of ${orig.name}`.slice(0, 100);
+
+      const duplicated = await sql.query(
+        `INSERT INTO public.workspace_recipes
+         (workspace_id, user_id, name, description, mode, enabled, trigger_type, trigger_config, conditions, actions, failure_policy)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11)
+         RETURNING *;`,
+        [
+          orig.workspace_id,
+          user.id,
+          dupName,
+          orig.description,
+          orig.mode,
+          false, // Disabled by default on duplicate so user can review
+          orig.trigger_type,
+          JSON.stringify(orig.trigger_config || {}),
+          JSON.stringify(orig.conditions || []),
+          JSON.stringify(orig.actions || []),
+          orig.failure_policy
+        ]
+      );
+
+      sendJson(res, 201, { ok: true, recipe: duplicated[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/recipes/:id/runs: History for specific recipe
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/recipes/') && pathname.endsWith('/runs') && req.method === 'GET') {
+      const recipeId = pathname.replace('/api/workspace/recipes/', '').replace('/runs', '').trim();
+
+      const runs = await sql.query(
+        `SELECT run.* FROM public.workspace_recipe_runs run
+         JOIN public.workspace_recipes r ON run.recipe_id = r.id
+         WHERE run.recipe_id = $1 AND run.user_id = $2
+         ORDER BY run.started_at DESC
+         LIMIT 50;`,
+        [recipeId, user.id]
+      );
+
+      sendJson(res, 200, { ok: true, runs: runs || [] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/recipe-runs: Global recent history across recipes
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/recipe-runs' && req.method === 'GET') {
+      const runs = await sql.query(
+        `SELECT run.*, r.name AS recipe_name
+         FROM public.workspace_recipe_runs run
+         JOIN public.workspace_recipes r ON run.recipe_id = r.id
+         WHERE run.user_id = $1
+         ORDER BY run.started_at DESC
+         LIMIT 50;`,
+        [user.id]
+      );
+
+      sendJson(res, 200, { ok: true, runs: runs || [] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/recipes/:id/run: Execute Recipe
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/recipes/') && pathname.endsWith('/run') && req.method === 'POST') {
+      const recipeId = pathname.replace('/api/workspace/recipes/', '').replace('/run', '').trim();
+
+      // 1. Fetch recipe and verify ownership
+      const recipeRows = await sql.query(
+        `SELECT * FROM public.workspace_recipes WHERE id = $1 AND user_id = $2 LIMIT 1;`,
+        [recipeId, user.id]
+      );
+      if (!recipeRows || recipeRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Recipe not found or access denied.' });
+        return true;
+      }
+      const recipe = recipeRows[0];
+
+      // 2. Check enabled state
+      if (!recipe.enabled) {
+        sendJson(res, 400, {
+          ok: false,
+          error: 'Cannot execute disabled recipe. Enable the recipe before running.'
+        });
+        return true;
+      }
+
+      // 3. Concurrency guard: reject duplicate active executions
+      const activeRuns = await sql.query(
+        `SELECT id FROM public.workspace_recipe_runs
+         WHERE recipe_id = $1 AND user_id = $2 AND status = 'running' AND started_at > NOW() - INTERVAL '30 seconds'
+         LIMIT 1;`,
+        [recipeId, user.id]
+      );
+      if (activeRuns && activeRuns.length > 0) {
+        sendJson(res, 409, {
+          ok: false,
+          error: 'Recipe is already currently executing. Please wait for the current execution to finish.'
+        });
+        return true;
+      }
+
+      // 4. Fetch user workspace
+      const wsRows = await sql.query(`SELECT id FROM public.workspaces WHERE user_id = $1 LIMIT 1;`, [user.id]);
+      if (!wsRows || wsRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'User workspace not found.' });
+        return true;
+      }
+      const workspace = wsRows[0];
+
+      // 5. Initialize run record in Neon Postgres
+      const startTimestamp = Date.now();
+      const runInsert = await sql.query(
+        `INSERT INTO public.workspace_recipe_runs
+         (recipe_id, workspace_id, user_id, status, trigger_type, mode, started_at)
+         VALUES ($1, $2, $3, 'running', $4, $5, NOW())
+         RETURNING id, started_at;`,
+        [recipe.id, workspace.id, user.id, recipe.trigger_type || 'manual', recipe.mode]
+      );
+      const runId = runInsert[0].id;
+
+      // 6. Evaluate Conditions
+      const conditions = Array.isArray(recipe.conditions) ? recipe.conditions : [];
+      let conditionFailedReason = null;
+
+      for (const cond of conditions) {
+        if (!cond || !cond.field || cond.field === 'always') continue;
+
+        if (cond.field === 'mode') {
+          const currentMode = recipe.mode || 'Personal';
+          if (cond.operator === 'equals' && currentMode.toLowerCase() !== String(cond.value || '').toLowerCase()) {
+            conditionFailedReason = `Mode check failed: Recipe mode is '${currentMode}', expected '${cond.value}'`;
+            break;
+          }
+        } else if (cond.field === 'page_count') {
+          const pRows = await sql.query(
+            `SELECT COUNT(*)::int AS cnt FROM public.workspace_pages WHERE user_id = $1 AND mode = $2;`,
+            [user.id, recipe.mode]
+          );
+          const count = pRows[0]?.cnt || 0;
+          const threshold = parseInt(cond.value, 10) || 0;
+          if (count <= threshold) {
+            conditionFailedReason = `Page count condition not met: Total pages in ${recipe.mode} is ${count}, required > ${threshold}`;
+            break;
+          }
+        } else if (cond.field === 'pending_deadlines') {
+          const dRows = await sql.query(
+            `SELECT COUNT(*)::int AS cnt FROM public.workspace_deadlines WHERE user_id = $1 AND mode = $2 AND status = 'pending';`,
+            [user.id, recipe.mode]
+          );
+          const count = dRows[0]?.cnt || 0;
+          const threshold = parseInt(cond.value, 10) || 0;
+          if (count <= threshold) {
+            conditionFailedReason = `Pending deadlines condition not met: Count in ${recipe.mode} is ${count}, required > ${threshold}`;
+            break;
+          }
+        } else if (cond.field === 'day_of_week') {
+          const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+          const currentDay = days[new Date().getDay()];
+          if (currentDay.toLowerCase() !== String(cond.value || '').toLowerCase()) {
+            conditionFailedReason = `Day condition not met: Today is ${currentDay}, required ${cond.value}`;
+            break;
+          }
+        }
+      }
+
+      if (conditionFailedReason) {
+        const durationMs = Date.now() - startTimestamp;
+        const updatedRun = await sql.query(
+          `UPDATE public.workspace_recipe_runs
+           SET status = 'stopped',
+               finished_at = NOW(),
+               duration_ms = $1,
+               error_message = $2,
+               step_results = '[]'::jsonb
+           WHERE id = $3
+           RETURNING *;`,
+          [durationMs, conditionFailedReason, runId]
+        );
+
+        sendJson(res, 200, {
+          ok: true,
+          stopped: true,
+          message: conditionFailedReason,
+          run: updatedRun[0]
+        });
+        return true;
+      }
+
+      // 7. Execute Ordered Action Steps
+      const actions = Array.isArray(recipe.actions) ? recipe.actions : [];
+      const stepResults = [];
+      let executionHalted = false;
+      let runErrorMessage = null;
+
+      for (let idx = 0; idx < actions.length; idx++) {
+        const action = actions[idx];
+        const stepIndex = idx + 1;
+        const stepStart = Date.now();
+        const actionId = action.action_id || action.id;
+        const params = action.params || {};
+
+        try {
+          if (!ALLOWED_ACTION_IDS.has(actionId)) {
+            throw new Error(`Rejected execution of unauthorized or unknown action '${actionId}'`);
+          }
+
+          let stepOutput = null;
+
+          if (actionId === 'page:create') {
+            const title = typeof params.title === 'string' && params.title.trim()
+              ? params.title.trim().slice(0, 200)
+              : `Automation Note - ${new Date().toLocaleDateString()}`;
+            const targetMode = typeof params.mode === 'string' && params.mode.trim()
+              ? params.mode.trim().slice(0, 50)
+              : (recipe.mode || 'Personal');
+            const icon = typeof params.icon === 'string' && params.icon.trim() ? params.icon.trim().slice(0, 10) : '📄';
+
+            let parentId = null;
+            if (params.parent_page_id) {
+              const pCheck = await sql.query(
+                `SELECT id FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+                [params.parent_page_id, user.id]
+              );
+              if (pCheck && pCheck.length > 0) {
+                parentId = params.parent_page_id;
+              }
+            }
+
+            const pInsert = await sql.query(
+              `INSERT INTO public.workspace_pages (workspace_id, user_id, title, content, icon, mode, parent_page_id)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)
+               RETURNING id, title, mode, icon;`,
+              [workspace.id, user.id, title, '', icon, targetMode, parentId]
+            );
+            const createdPage = pInsert[0];
+
+            if (params.initial_content && typeof params.initial_content === 'string') {
+              await sql.query(
+                `INSERT INTO public.workspace_page_blocks (page_id, user_id, type, content, position)
+                 VALUES ($1, $2, 'paragraph', $3, 0);`,
+                [createdPage.id, user.id, params.initial_content.slice(0, 5000)]
+              );
+            }
+
+            stepOutput = {
+              message: `Created page "${createdPage.title}" in ${createdPage.mode}`,
+              pageId: createdPage.id,
+              title: createdPage.title
+            };
+          } else if (actionId === 'page:pin') {
+            if (!params.page_id) {
+              throw new Error('Action page:pin missing required parameter page_id');
+            }
+            const pinned = params.pinned !== undefined ? !!params.pinned : true;
+            const updatedPage = await sql.query(
+              `UPDATE public.workspace_pages
+               SET pinned = $1, updated_at = NOW()
+               WHERE id = $2 AND user_id = $3
+               RETURNING id, title, pinned;`,
+              [pinned, params.page_id, user.id]
+            );
+            if (!updatedPage || updatedPage.length === 0) {
+              throw new Error(`Target page not found or unauthorized: ${params.page_id}`);
+            }
+            stepOutput = {
+              message: `${pinned ? 'Pinned' : 'Unpinned'} page "${updatedPage[0].title}"`,
+              pageId: updatedPage[0].id,
+              pinned: updatedPage[0].pinned
+            };
+          } else if (actionId === 'task:create-deadline') {
+            const title = typeof params.title === 'string' && params.title.trim()
+              ? params.title.trim().slice(0, 200)
+              : 'Target Milestone';
+            const targetMode = typeof params.mode === 'string' && params.mode.trim()
+              ? params.mode.trim().slice(0, 50)
+              : (recipe.mode || 'Personal');
+
+            let dueDate = params.due_date;
+            if (!dueDate || dueDate === 'today' || dueDate === '+0d') {
+              dueDate = new Date().toISOString().split('T')[0];
+            } else if (dueDate === '+1d' || dueDate === 'tomorrow') {
+              const d = new Date();
+              d.setDate(d.getDate() + 1);
+              dueDate = d.toISOString().split('T')[0];
+            } else if (dueDate === '+7d' || dueDate === 'next_week') {
+              const d = new Date();
+              d.setDate(d.getDate() + 7);
+              dueDate = d.toISOString().split('T')[0];
+            } else {
+              const parsed = new Date(dueDate);
+              if (isNaN(parsed.getTime())) {
+                const d = new Date();
+                d.setDate(d.getDate() + 1);
+                dueDate = d.toISOString().split('T')[0];
+              } else {
+                dueDate = parsed.toISOString().split('T')[0];
+              }
+            }
+
+            const dInsert = await sql.query(
+              `INSERT INTO public.workspace_deadlines (workspace_id, user_id, title, due_date, mode, status)
+               VALUES ($1, $2, $3, $4, $5, 'pending')
+               RETURNING id, title, due_date, mode;`,
+              [workspace.id, user.id, title, dueDate, targetMode]
+            );
+            stepOutput = {
+              message: `Created deadline "${title}" due on ${dueDate} in ${targetMode}`,
+              deadlineId: dInsert[0].id,
+              dueDate
+            };
+          } else if (actionId === 'task:add-checklist-item') {
+            if (!params.page_id) {
+              throw new Error('Action task:add-checklist-item missing required parameter page_id');
+            }
+            const content = typeof params.content === 'string' && params.content.trim()
+              ? params.content.trim().slice(0, 500)
+              : 'New task item';
+
+            const pCheck = await sql.query(
+              `SELECT id, title FROM public.workspace_pages WHERE id = $1 AND user_id = $2;`,
+              [params.page_id, user.id]
+            );
+            if (!pCheck || pCheck.length === 0) {
+              throw new Error(`Target page not found or unauthorized: ${params.page_id}`);
+            }
+
+            const maxPosRows = await sql.query(
+              `SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM public.workspace_page_blocks WHERE page_id = $1;`,
+              [params.page_id]
+            );
+            const nextPos = maxPosRows[0]?.next_pos ?? 0;
+
+            const bInsert = await sql.query(
+              `INSERT INTO public.workspace_page_blocks (page_id, user_id, type, content, properties, position)
+               VALUES ($1, $2, 'checklist', $3, '{"checked": false}'::jsonb, $4)
+               RETURNING id, type, content;`,
+              [params.page_id, user.id, content, nextPos]
+            );
+            stepOutput = {
+              message: `Added checklist task "${content}" to page "${pCheck[0].title}"`,
+              blockId: bInsert[0].id,
+              pageId: params.page_id
+            };
+          } else if (actionId === 'task:toggle-status') {
+            if (!params.deadline_id) {
+              throw new Error('Action task:toggle-status missing required parameter deadline_id');
+            }
+            const status = params.status === 'completed' ? 'completed' : 'pending';
+            const updated = await sql.query(
+              `UPDATE public.workspace_deadlines
+               SET status = $1, updated_at = NOW()
+               WHERE id = $2 AND user_id = $3
+               RETURNING id, title, status;`,
+              [status, params.deadline_id, user.id]
+            );
+            if (!updated || updated.length === 0) {
+              throw new Error(`Target milestone not found or unauthorized: ${params.deadline_id}`);
+            }
+            stepOutput = {
+              message: `Updated milestone "${updated[0].title}" status to ${status}`,
+              deadlineId: updated[0].id,
+              status
+            };
+          } else if (actionId === 'mode:switch') {
+            const targetMode = typeof params.target_mode === 'string' && params.target_mode.trim()
+              ? params.target_mode.trim().slice(0, 50)
+              : 'Personal';
+
+            await sql.query(
+              `UPDATE public.workspace_interface_settings
+               SET active_mode = $1, updated_at = NOW()
+               WHERE user_id = $2;`,
+              [targetMode, user.id]
+            );
+            stepOutput = {
+              message: `Switched active mode to ${targetMode}`,
+              activeMode: targetMode
+            };
+          } else if (actionId === 'tool:open') {
+            const toolId = params.tool_id;
+            if (!ALLOWED_EXTERNAL_TOOLS.has(toolId)) {
+              throw new Error(`Security policy rejected unregistered external tool: ${toolId}`);
+            }
+            stepOutput = {
+              message: `Executed external tool dispatch: ${toolId}`,
+              toolId,
+              clientDispatch: 'open_external_tool'
+            };
+          }
+
+          const stepDuration = Date.now() - stepStart;
+          stepResults.push({
+            stepIndex,
+            actionId,
+            status: 'success',
+            durationMs: stepDuration,
+            result: stepOutput
+          });
+        } catch (stepErr) {
+          const stepDuration = Date.now() - stepStart;
+          const errMsg = stepErr?.message || 'Action step execution failed';
+          stepResults.push({
+            stepIndex,
+            actionId,
+            status: 'failed',
+            durationMs: stepDuration,
+            error: errMsg
+          });
+
+          // Check failure policy
+          const continueOnError = !!action.continue_on_error || recipe.failure_policy === 'continue';
+          if (!continueOnError) {
+            executionHalted = true;
+            runErrorMessage = `Step ${stepIndex} (${actionId}) failed: ${errMsg}`;
+            break;
+          }
+        }
+      }
+
+      // 8. Determine final run status
+      const totalDuration = Date.now() - startTimestamp;
+      const hasFailedStep = stepResults.some((s) => s.status === 'failed');
+      const finalStatus = executionHalted || hasFailedStep ? 'failed' : 'success';
+      const finalErrorMessage = runErrorMessage || (hasFailedStep ? 'One or more steps completed with errors' : null);
+
+      const finalRun = await sql.query(
+        `UPDATE public.workspace_recipe_runs
+         SET status = $1,
+             finished_at = NOW(),
+             duration_ms = $2,
+             step_results = $3::jsonb,
+             error_message = $4
+         WHERE id = $5
+         RETURNING *;`,
+        [finalStatus, totalDuration, JSON.stringify(stepResults), finalErrorMessage, runId]
+      );
+
+      sendJson(res, 200, {
+        ok: true,
+        run: finalRun[0],
+        success: finalStatus === 'success',
+        stepResults
+      });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // PATCH /api/workspace/recipes/:id: Update recipe
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/recipes/') && req.method === 'PATCH') {
+      const recipeId = pathname.replace('/api/workspace/recipes/', '').trim();
+      const bodyStr = await readBody(req);
+      const {
+        name,
+        description,
+        mode,
+        enabled,
+        trigger_type,
+        trigger_config,
+        conditions,
+        actions,
+        failure_policy
+      } = JSON.parse(bodyStr || '{}');
+
+      // Verify ownership
+      const existing = await sql.query(
+        `SELECT * FROM public.workspace_recipes WHERE id = $1 AND user_id = $2 LIMIT 1;`,
+        [recipeId, user.id]
+      );
+      if (!existing || existing.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Recipe not found or access denied.' });
+        return true;
+      }
+
+      if (name !== undefined && (!name || typeof name !== 'string' || !name.trim())) {
+        sendJson(res, 400, { ok: false, error: 'Recipe name cannot be empty.' });
+        return true;
+      }
+
+      if (actions !== undefined) {
+        if (!Array.isArray(actions) || actions.length === 0) {
+          sendJson(res, 400, { ok: false, error: 'Recipe must include at least one action step.' });
+          return true;
+        }
+        if (actions.length > 10) {
+          sendJson(res, 400, { ok: false, error: 'Recipes are limited to a maximum of 10 action steps.' });
+          return true;
+        }
+        for (let i = 0; i < actions.length; i++) {
+          const act = actions[i];
+          const actId = act.action_id || act.id;
+          if (!actId || !ALLOWED_ACTION_IDS.has(actId)) {
+            sendJson(res, 400, {
+              ok: false,
+              error: `Invalid action step ${i + 1}: unknown action '${actId}'.`
+            });
+            return true;
+          }
+        }
+      }
+
+      const updated = await sql.query(
+        `UPDATE public.workspace_recipes
+         SET name = COALESCE($1, name),
+             description = COALESCE($2, description),
+             mode = COALESCE($3, mode),
+             enabled = COALESCE($4, enabled),
+             trigger_type = COALESCE($5, trigger_type),
+             trigger_config = CASE WHEN $6::jsonb IS NOT NULL THEN $6::jsonb ELSE trigger_config END,
+             conditions = CASE WHEN $7::jsonb IS NOT NULL THEN $7::jsonb ELSE conditions END,
+             actions = CASE WHEN $8::jsonb IS NOT NULL THEN $8::jsonb ELSE actions END,
+             failure_policy = COALESCE($9, failure_policy),
+             updated_at = NOW()
+         WHERE id = $10 AND user_id = $11
+         RETURNING *;`,
+        [
+          name !== undefined ? name.trim().slice(0, 100) : null,
+          description !== undefined ? description.trim().slice(0, 500) : null,
+          mode !== undefined && typeof mode === 'string' ? mode.trim().slice(0, 50) : null,
+          enabled !== undefined ? !!enabled : null,
+          trigger_type !== undefined ? (trigger_type === 'scheduled' ? 'scheduled' : 'manual') : null,
+          trigger_config !== undefined ? JSON.stringify(trigger_config) : null,
+          conditions !== undefined ? JSON.stringify(conditions.slice(0, 5)) : null,
+          actions !== undefined ? JSON.stringify(actions) : null,
+          failure_policy !== undefined ? (failure_policy === 'continue' ? 'continue' : 'stop') : null,
+          recipeId,
+          user.id
+        ]
+      );
+
+      sendJson(res, 200, { ok: true, recipe: updated[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // DELETE /api/workspace/recipes/:id: Delete recipe
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/recipes/') && req.method === 'DELETE') {
+      const recipeId = pathname.replace('/api/workspace/recipes/', '').trim();
+
+      const deleted = await sql.query(
+        `DELETE FROM public.workspace_recipes
+         WHERE id = $1 AND user_id = $2
+         RETURNING id;`,
+        [recipeId, user.id]
+      );
+
+      if (!deleted || deleted.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Recipe not found or access denied.' });
+        return true;
+      }
+
+      sendJson(res, 200, { ok: true, deletedId: recipeId });
       return true;
     }
 
