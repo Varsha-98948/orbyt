@@ -478,6 +478,33 @@ export function NaturalLanguageAssistant({
           break
         }
 
+        case 'view_analytics': {
+          onClose()
+          if (context.openAnalyticsModal) {
+            context.openAnalyticsModal()
+          }
+          speakText('Opening workspace analytics')
+          break
+        }
+
+        case 'view_revisions': {
+          onClose()
+          if (context.openRevisionsModal) {
+            context.openRevisionsModal()
+          }
+          speakText('Opening revision history')
+          break
+        }
+
+        case 'view_backlinks': {
+          onClose()
+          if (context.openBacklinksDrawer) {
+            context.openBacklinksDrawer()
+          }
+          speakText('Opening linked references')
+          break
+        }
+
         default:
           throw new Error(`Execution not supported for intent: ${inter.intent}`)
       }

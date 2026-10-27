@@ -1139,6 +1139,9 @@ export type NaturalLanguageIntentType =
   | 'navigate_settings'
   | 'delete_page'
   | 'delete_deadline'
+  | 'view_analytics'
+  | 'view_revisions'
+  | 'view_backlinks'
   | 'unsupported'
 
 export interface NaturalLanguageInterpretation {
@@ -1186,6 +1189,183 @@ export async function interpretNaturalLanguage(
   }
   return data
 }
+
+// ============================================================================
+// PHASE 9: ADVANCED CAPABILITIES TYPES & CLIENT API
+// ============================================================================
+
+export interface PageRevision {
+  id: string
+  page_id: string
+  title: string
+  summary?: string
+  block_count: number
+  blocks?: PageBlock[]
+  created_at: string
+}
+
+export interface PageBacklink {
+  pageId: string
+  title: string
+  icon: string
+  mode: OrbytMode
+  updatedAt: string
+  snippets: string[]
+  mentionCount: number
+}
+
+export interface WorkspaceGraphNode {
+  id: string
+  title: string
+  icon: string
+  mode: OrbytMode
+  blockCount: number
+}
+
+export interface WorkspaceGraphLink {
+  source: string
+  target: string
+  label: string
+}
+
+export interface WorkspaceGraphData {
+  nodes: WorkspaceGraphNode[]
+  links: WorkspaceGraphLink[]
+}
+
+export interface WorkspaceAnalytics {
+  pages: {
+    total: number
+    pinned: number
+    byMode: Record<string, number>
+  }
+  content: {
+    totalBlocks: number
+    paragraphs: number
+    headings: number
+    codeBlocks: number
+    lists: number
+    checklists: number
+    completedChecklists: number
+    checklistCompletionRate: number
+  }
+  deadlines: {
+    total: number
+    completed: number
+    pending: number
+    overdue: number
+    dueSoon: number
+  }
+  automations: {
+    totalRecipes: number
+    activeRecipes: number
+    totalRuns: number
+    successfulRuns: number
+    failedRuns: number
+    successRate: number
+  }
+  blueprints: {
+    total: number
+  }
+  generatedAt: string
+}
+
+export async function fetchPageRevisions(pageId: string, token?: string): Promise<PageRevision[]> {
+  const res = await fetch(`/api/workspace/pages/${pageId}/revisions`, {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to fetch page revisions')
+  }
+  return data.revisions || []
+}
+
+export async function createPageRevision(
+  pageId: string,
+  summary?: string,
+  token?: string
+): Promise<PageRevision> {
+  const res = await fetch(`/api/workspace/pages/${pageId}/revisions`, {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify({ summary }),
+  })
+  const data = await res.json()
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to create revision snapshot')
+  }
+  return data.revision
+}
+
+export async function restorePageRevision(
+  pageId: string,
+  revisionId: string,
+  token?: string
+): Promise<{ ok: boolean; restoredAt: string; blocks: PageBlock[] }> {
+  const res = await fetch(`/api/workspace/pages/${pageId}/revisions/${revisionId}/restore`, {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to restore page revision')
+  }
+  return data
+}
+
+export async function fetchPageBacklinks(
+  pageId: string,
+  token?: string
+): Promise<{ targetTitle: string; backlinks: PageBacklink[] }> {
+  const res = await fetch(`/api/workspace/pages/${pageId}/backlinks`, {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to fetch page backlinks')
+  }
+  return {
+    targetTitle: data.targetTitle || '',
+    backlinks: data.backlinks || [],
+  }
+}
+
+export async function fetchWorkspaceAnalytics(token?: string): Promise<WorkspaceAnalytics> {
+  const res = await fetch('/api/workspace/analytics', {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to fetch workspace analytics')
+  }
+  return data.analytics
+}
+
+export async function fetchWorkspaceGraph(token?: string): Promise<WorkspaceGraphData> {
+  const res = await fetch('/api/workspace/graph', {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to fetch workspace knowledge graph')
+  }
+  return {
+    nodes: data.nodes || [],
+    links: data.links || [],
+  }
+}
+
 
 
 

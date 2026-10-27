@@ -10,6 +10,9 @@ import { CommandPalette } from './components/CommandPalette'
 import { AutomationsManager } from './components/AutomationsManager'
 import { BlueprintsManager } from './components/BlueprintsManager'
 import { NaturalLanguageAssistant } from './components/NaturalLanguageAssistant'
+import { PageRevisionsModal } from './components/PageRevisionsModal'
+import { PageBacklinks } from './components/PageBacklinks'
+import { WorkspaceAnalyticsModal } from './components/WorkspaceAnalyticsModal'
 import { actionRegistry, safeOpenExternalTool, type ActionContext } from './lib/actions'
 import {
   fetchUserWorkspace,
@@ -68,6 +71,7 @@ const DEFAULT_SIDEBAR_SECTIONS = [
   { id: 'pages_tree', label: 'Workspace Pages Tree', visible: true },
   { id: 'nav_automations', label: 'Automations', visible: true },
   { id: 'nav_blueprints', label: 'Blueprints', visible: true },
+  { id: 'nav_analytics', label: 'Analytics & Insights', visible: true },
   { id: 'nav_settings', label: 'Settings', visible: true },
 ]
 
@@ -125,6 +129,11 @@ export default function App() {
   const [showAssistantModal, setShowAssistantModal] = useState(false)
   const [assistantInitialPrompt, setAssistantInitialPrompt] = useState('')
   const [assistantAutoListen, setAssistantAutoListen] = useState(false)
+
+  // Phase 9: Advanced Capabilities state
+  const [showAnalyticsModal, setShowAnalyticsModal] = useState(false)
+  const [showRevisionsModal, setShowRevisionsModal] = useState(false)
+  const [revisionsVersion, setRevisionsVersion] = useState(0)
 
   // Initialize and verify session on load
   const loadSession = useCallback(async (tokenOverride?: string) => {
@@ -800,6 +809,14 @@ export default function App() {
       createDeadline: async (title: string, dueDate: string, mode?: OrbytMode) => {
         await handleAddDeadline(title, dueDate, mode || activeMode)
       },
+      // Phase 9 Advanced Capabilities
+      openAnalyticsModal: () => setShowAnalyticsModal(true),
+      openRevisionsModal: () => {
+        if (selectedPage) setShowRevisionsModal(true)
+      },
+      openBacklinksDrawer: () => {
+        // Displayed directly below block editor on page view
+      },
     }),
     [
       activeMode,
@@ -965,11 +982,27 @@ export default function App() {
         actionRegistry.execute('mode:switch-projects', actionContext)
         return
       }
+
+      // 10. Ctrl+Shift+A or Cmd+Shift+A: Workspace Analytics
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'a' || e.key === 'A')) {
+        e.preventDefault()
+        setShowAnalyticsModal((prev) => !prev)
+        return
+      }
+
+      // 11. Ctrl+Shift+H or Cmd+Shift+H: Page Revisions
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'h' || e.key === 'H')) {
+        if (selectedPage) {
+          e.preventDefault()
+          setShowRevisionsModal((prev) => !prev)
+          return
+        }
+      }
     }
 
     window.addEventListener('keydown', handleGlobalKeyDown)
     return () => window.removeEventListener('keydown', handleGlobalKeyDown)
-  }, [actionContext])
+  }, [actionContext, selectedPage])
 
   // Calculate breadcrumbs for currently selected page
   const breadcrumbTrail = useMemo(() => {
@@ -1128,6 +1161,16 @@ export default function App() {
               🎙️
             </span>
             <kbd>Alt+L</kbd>
+          </button>
+
+          <button
+            type="button"
+            className="quick-analytics-trigger-btn"
+            onClick={() => setShowAnalyticsModal(true)}
+            title="Workspace Analytics & Velocity (Ctrl+Shift+A)"
+          >
+            <span>📊</span>
+            <span className="analytics-btn-label">Analytics</span>
           </button>
 
           <button
@@ -1307,6 +1350,20 @@ export default function App() {
                     <span className="nav-icon">📐</span>
                     <span>Blueprints</span>
                     {blueprints.length > 0 && <span className="nav-count">{blueprints.length}</span>}
+                  </button>
+                )
+              }
+
+              if (section.id === 'nav_analytics') {
+                return (
+                  <button
+                    key="nav_analytics"
+                    type="button"
+                    className="nav-item"
+                    onClick={() => setShowAnalyticsModal(true)}
+                  >
+                    <span className="nav-icon">📊</span>
+                    <span>Analytics</span>
                   </button>
                 )
               }
@@ -1628,12 +1685,23 @@ export default function App() {
                   <div className="attribute-item meta-dates">
                     <span>Created: {new Date(selectedPage.created_at).toLocaleDateString()}</span>
                   </div>
+
+                  <div className="attribute-item">
+                    <button
+                      type="button"
+                      className="btn-page-revisions-trigger"
+                      onClick={() => setShowRevisionsModal(true)}
+                      title="Inspect point-in-time snapshots and restore past versions (Ctrl+Shift+H)"
+                    >
+                      <span>⏱️</span> History
+                    </button>
+                  </div>
                 </div>
 
                 {/* Content Engine: Practical Block Editor */}
                 <div className="block-editor-mount">
                   <BlockEditor
-                    key={selectedPage.id}
+                    key={`${selectedPage.id}-${revisionsVersion}`}
                     pageId={selectedPage.id}
                     pageTitle={selectedPage.title}
                     sessionToken={sessionToken || undefined}
@@ -1648,6 +1716,26 @@ export default function App() {
                     pageId={selectedPage.id}
                     sessionToken={sessionToken || undefined}
                     accentColor={currentModeInfo.color}
+                  />
+                </div>
+
+                {/* Cross-Page Knowledge Graph & Backlinks (Phase 9) */}
+                <div className="page-backlinks-mount">
+                  <PageBacklinks
+                    key={`backlinks-${selectedPage.id}`}
+                    pageId={selectedPage.id}
+                    pageTitle={selectedPage.title}
+                    sessionToken={sessionToken || undefined}
+                    accentColor={currentModeInfo.color}
+                    onNavigateToPage={(targetPageId, targetMode) => {
+                      if (targetMode !== activeMode) {
+                        handleModeSwitch(targetMode)
+                      }
+                      const target = pages.find((p) => p.id === targetPageId)
+                      if (target) {
+                        setSelectedPage(target)
+                      }
+                    }}
                   />
                 </div>
               </div>
@@ -2040,6 +2128,42 @@ export default function App() {
         }}
         initialPrompt={assistantInitialPrompt}
         autoListen={assistantAutoListen}
+      />
+
+      {/* Phase 9: Page Revisions Modal */}
+      {selectedPage && (
+        <PageRevisionsModal
+          isOpen={showRevisionsModal}
+          onClose={() => setShowRevisionsModal(false)}
+          pageId={selectedPage.id}
+          pageTitle={selectedPage.title}
+          sessionToken={sessionToken || undefined}
+          accentColor={currentModeInfo.color}
+          onRevisionRestored={() => {
+            setRevisionsVersion((v) => v + 1)
+            loadPages()
+          }}
+          notify={(msg, type) => {
+            console.log(`[${type || 'info'}] ${msg}`)
+          }}
+        />
+      )}
+
+      {/* Phase 9: Workspace Analytics & Momentum Matrix Modal */}
+      <WorkspaceAnalyticsModal
+        isOpen={showAnalyticsModal}
+        onClose={() => setShowAnalyticsModal(false)}
+        sessionToken={sessionToken || undefined}
+        accentColor={currentModeInfo.color}
+        onSwitchMode={(mode) => handleModeSwitch(mode)}
+        onOpenAutomations={() => {
+          setActiveSection('automations')
+          setSelectedPage(null)
+        }}
+        onOpenBlueprints={() => {
+          setActiveSection('blueprints')
+          setSelectedPage(null)
+        }}
       />
     </div>
   )
