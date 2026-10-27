@@ -7,6 +7,7 @@ import {
   type OrbytMode,
   type WorkspacePage,
   type WorkspaceDeadline,
+  fetchWorkspacePages,
   fetchWorkspaceRecipes,
   createWorkspaceRecipe,
   updateWorkspaceRecipe,
@@ -24,6 +25,7 @@ interface AutomationsManagerProps {
   deadlines: WorkspaceDeadline[]
   onRefreshData?: () => void
   onModeSwitch?: (mode: OrbytMode) => Promise<void> | void
+  onSelectPage?: (page: WorkspacePage) => void
   notify?: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void
   initialOpenCreate?: boolean
   onResetInitialOpenCreate?: () => void
@@ -94,6 +96,7 @@ export function AutomationsManager({
   deadlines,
   onRefreshData,
   onModeSwitch,
+  onSelectPage,
   notify,
   initialOpenCreate = false,
   onResetInitialOpenCreate,
@@ -275,7 +278,8 @@ export function AutomationsManager({
         message: result.message,
       })
 
-      // Client follow-up for safe tool open or mode switch
+      // Client follow-up for safe tool open, mode switch, or created page navigation
+      let createdPageId: string | null = null
       if (result.run?.step_results) {
         for (const step of result.run.step_results) {
           if (step.status === 'success' && step.result && typeof step.result === 'object') {
@@ -285,6 +289,9 @@ export function AutomationsManager({
             }
             if (resObj.activeMode && typeof resObj.activeMode === 'string') {
               onModeSwitch?.(resObj.activeMode as OrbytMode)
+            }
+            if ((step.actionId === 'page:create' || resObj.pageId) && typeof resObj.pageId === 'string') {
+              createdPageId = resObj.pageId
             }
           }
         }
@@ -301,6 +308,17 @@ export function AutomationsManager({
       // Refresh workspace content & recipes list
       onRefreshData?.()
       loadAutomations()
+
+      if (createdPageId && onSelectPage) {
+        fetchWorkspacePages(undefined, sessionToken || undefined)
+          .then((refreshed) => {
+            const found = refreshed.find((p) => p.id === createdPageId)
+            if (found) {
+              onSelectPage(found)
+            }
+          })
+          .catch((err) => console.error('Failed to navigate to created page:', err))
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Recipe execution failed'
       notify?.(msg, 'error')

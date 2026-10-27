@@ -10,6 +10,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { AutomationsManager } from './components/AutomationsManager'
 import { BlueprintsManager } from './components/BlueprintsManager'
 import { NaturalLanguageAssistant } from './components/NaturalLanguageAssistant'
+import { Navbar } from './components/Navbar'
 import { actionRegistry, safeOpenExternalTool, type ActionContext } from './lib/actions'
 import {
   fetchUserWorkspace,
@@ -209,8 +210,8 @@ export default function App() {
   }, [loadSession])
 
   // Load pages
-  const loadPages = useCallback(async () => {
-    if (!user) return
+  const loadPages = useCallback(async (): Promise<WorkspacePage[]> => {
+    if (!user) return []
     setLoadingPages(true)
     try {
       const data = await fetchWorkspacePages(undefined, sessionToken || undefined)
@@ -222,8 +223,10 @@ export default function App() {
         }
       }
       setExpandedPageIds(parentIds)
+      return data
     } catch (err) {
       console.error('Failed to load pages:', err)
+      return []
     } finally {
       setLoadingPages(false)
     }
@@ -454,7 +457,7 @@ export default function App() {
     })
   }
 
-  // Select page and sync active mode if navigating across modes (e.g. from pinned shortcuts)
+  // Select page and sync active mode if navigating across modes (e.g. from pinned shortcuts or automations)
   const handleSelectPageWithModeSync = (page: WorkspacePage) => {
     if (page.mode && page.mode !== activeMode) {
       setActiveMode(page.mode)
@@ -462,6 +465,7 @@ export default function App() {
         console.warn('Failed to persist active mode:', err)
       })
     }
+    setActiveSection('pages')
     setSelectedPage(page)
   }
 
@@ -648,6 +652,7 @@ export default function App() {
       const target = recipes.find((r) => r.id === recipeId)
       try {
         const res = await runWorkspaceRecipe(recipeId, sessionToken || undefined)
+        let createdPageId: string | null = null
         if (res.run?.step_results) {
           for (const step of res.run.step_results) {
             if (step.status === 'success' && step.result && typeof step.result === 'object') {
@@ -658,15 +663,26 @@ export default function App() {
               if (resObj.activeMode && typeof resObj.activeMode === 'string') {
                 await handleModeSwitch(resObj.activeMode as OrbytMode)
               }
+              if ((step.actionId === 'page:create' || resObj.pageId) && typeof resObj.pageId === 'string') {
+                createdPageId = resObj.pageId
+              }
             }
           }
         }
-        await Promise.all([
+        const [refreshedPages] = await Promise.all([
           loadPages(),
           fetchWorkspaceDeadlines(sessionToken || undefined).then(setDeadlines).catch(() => {}),
           fetchWorkspaceTasks(sessionToken || undefined).then(setTasks).catch(() => {}),
           fetchWorkspaceRecipes('all', sessionToken || undefined).then(setRecipes).catch(() => {}),
         ])
+
+        if (createdPageId && refreshedPages) {
+          const found = refreshedPages.find((p) => p.id === createdPageId)
+          if (found) {
+            handleSelectPageWithModeSync(found)
+          }
+        }
+
         if (res.stopped) {
           alert(`Automation recipe stopped: ${res.message}`)
         } else if (res.success) {
@@ -679,7 +695,7 @@ export default function App() {
         alert(`Automation run failed: ${msg}`)
       }
     },
-    [recipes, sessionToken, handleModeSwitch, loadPages]
+    [recipes, sessionToken, handleModeSwitch, loadPages, handleSelectPageWithModeSync]
   )
 
   // Phase 7: Apply Blueprint execution handler
@@ -1029,15 +1045,31 @@ export default function App() {
 
   // Phase 4: Resolved sidebar sections for the active mode (falling back to global defaults)
   const sidebarSections = useMemo(() => {
+    let rawSections = DEFAULT_SIDEBAR_SECTIONS
     const modePref = interfaceSettings?.mode_preferences?.[activeMode]?.sidebar_preferences
     if (modePref && Array.isArray(modePref.sections) && modePref.sections.length > 0) {
-      return modePref.sections
+      rawSections = modePref.sections
+    } else {
+      const configured = interfaceSettings?.sidebar_preferences?.sections
+      if (configured && configured.length > 0) {
+        rawSections = configured
+      }
     }
-    const configured = interfaceSettings?.sidebar_preferences?.sections
-    if (configured && configured.length > 0) {
-      return configured
+
+    // Restore Blueprints entry if missing from stored user configuration
+    if (!rawSections.some((s) => s.id === 'nav_blueprints')) {
+      const copy = [...rawSections]
+      const settingsIdx = copy.findIndex((s) => s.id === 'nav_settings')
+      const bpSection = { id: 'nav_blueprints', label: 'Blueprints', visible: true }
+      if (settingsIdx !== -1) {
+        copy.splice(settingsIdx, 0, bpSection)
+      } else {
+        copy.push(bpSection)
+      }
+      return copy
     }
-    return DEFAULT_SIDEBAR_SECTIONS
+
+    return rawSections
   }, [interfaceSettings, activeMode])
 
   if (sessionLoading) {
@@ -1063,97 +1095,29 @@ export default function App() {
 
   return (
     <div className="orbyt-shell">
-      {/* Top Header */}
-      <header className="orbyt-header">
-        <div className="header-left">
-          <div className="orbyt-brand">
-            <div className="mini-orbit">
-              <span className="mini-planet" />
-            </div>
-            <span className="brand-name">Orbyt</span>
-            <span className="phase-pill">Phase 5: Command System</span>
-          </div>
-
-          <div className="workspace-badge" title="Persistent user workspace in Neon Postgres">
-            <span className="ws-dot" />
-            <span className="ws-name">{workspace?.name || 'Personal Workspace'}</span>
-          </div>
-        </div>
-
-        {/* Mode Selector */}
-        <div className="mode-selector-bar">
-          {MODES.map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              className={`mode-btn ${activeMode === mode.id ? 'active' : ''}`}
-              style={{
-                borderColor: activeMode === mode.id ? mode.color : 'transparent',
-              }}
-              onClick={() => actionRegistry.execute(`mode:switch-${mode.id.toLowerCase()}`, actionContext)}
-              title={`${mode.description} (Alt+${MODES.indexOf(mode) + 1})`}
-            >
-              <span className="mode-icon">{mode.icon}</span>
-              <span className="mode-label">{mode.label}</span>
-              {activeMode === mode.id && (
-                <span className="active-mode-indicator" style={{ backgroundColor: mode.color }} />
-              )}
-            </button>
-          ))}
-        </div>
-
-        <div className="header-right">
-          <button
-            type="button"
-            className="quick-assistant-trigger-btn"
-            onClick={() => {
-              setAssistantInitialPrompt('')
-              setAssistantAutoListen(false)
-              setShowAssistantModal(true)
-            }}
-            title="Ask Orbyt with Natural Language or Voice (Alt+L)"
-          >
-            <span>✨</span>
-            <span className="assistant-btn-label">Ask Orbyt</span>
-            <span
-              className="assistant-header-mic-chip"
-              onClick={(e) => {
-                e.stopPropagation()
-                setAssistantInitialPrompt('')
-                setAssistantAutoListen(true)
-                setShowAssistantModal(true)
-              }}
-              title="Speak a voice command with microphone"
-            >
-              🎙️
-            </span>
-            <kbd>Alt+L</kbd>
-          </button>
-
-          <button
-            type="button"
-            className="quick-search-trigger-btn"
-            onClick={() => actionRegistry.execute('nav:search-pages', actionContext)}
-            title="Search workspace or run commands (Ctrl+K)"
-          >
-            <span>🔍</span>
-            <span>Search or jump to...</span>
-            <kbd>Ctrl+K</kbd>
-          </button>
-
-          <button
-            type="button"
-            className="quick-add-btn"
-            onClick={() => actionRegistry.execute('page:create', actionContext)}
-            title="Create page in active mode (Alt+N)"
-          >
-            + New Page
-          </button>
-          <div className="user-profile-menu">
-            <span className="user-avatar">{user.name.charAt(0).toUpperCase()}</span>
-          </div>
-        </div>
-      </header>
+      {/* Common Navbar across all views */}
+      <Navbar
+        activeMode={activeMode}
+        activeSection={activeSection}
+        workspaceName={workspace?.name}
+        userName={user.name}
+        onSelectMode={(mode) => actionRegistry.execute(`mode:switch-${mode.toLowerCase()}`, actionContext)}
+        onGoHome={() => {
+          setActiveSection('home')
+          setSelectedPage(null)
+        }}
+        onOpenSettings={() => {
+          setActiveSection('settings')
+          setSelectedPage(null)
+        }}
+        onOpenAssistant={(autoListen) => {
+          setAssistantInitialPrompt('')
+          setAssistantAutoListen(!!autoListen)
+          setShowAssistantModal(true)
+        }}
+        onOpenSearch={() => actionRegistry.execute('nav:search-pages', actionContext)}
+        onNewPage={() => actionRegistry.execute('page:create', actionContext)}
+      />
 
       {/* Main Body */}
       <div className="orbyt-body">
@@ -1263,7 +1227,7 @@ export default function App() {
                         <PageTreeView
                           pages={modeFilteredPages}
                           selectedPageId={selectedPage?.id}
-                          onSelectPage={(p) => setSelectedPage(p)}
+                          onSelectPage={(p) => handleSelectPageWithModeSync(p)}
                           onAddSubPage={(parent, e) => handleOpenAddSubPage(parent, e)}
                           onDeletePage={(id, e) => handleDeletePage(id, e)}
                           expandedIds={expandedPageIds}
@@ -1487,7 +1451,7 @@ export default function App() {
                   <PageTreeView
                     pages={modeFilteredPages}
                     selectedPageId={undefined}
-                    onSelectPage={(p) => setSelectedPage(p)}
+                    onSelectPage={(p) => handleSelectPageWithModeSync(p)}
                     onAddSubPage={(parent, e) => handleOpenAddSubPage(parent, e)}
                     onDeletePage={(id, e) => handleDeletePage(id, e)}
                     expandedIds={expandedPageIds}
@@ -1524,7 +1488,7 @@ export default function App() {
                           <button
                             type="button"
                             className="breadcrumb-link"
-                            onClick={() => setSelectedPage(item)}
+                            onClick={() => handleSelectPageWithModeSync(item)}
                           >
                             {item.icon} {item.title}
                           </button>
@@ -1655,7 +1619,7 @@ export default function App() {
           )}
 
           {/* AUTOMATIONS (PHASE 6) */}
-          {activeSection === 'automations' && (
+          {activeSection === 'automations' && !selectedPage && (
             <AutomationsManager
               sessionToken={sessionToken}
               activeMode={activeMode}
@@ -1668,6 +1632,7 @@ export default function App() {
                 fetchWorkspaceRecipes('all', sessionToken || undefined).then(setRecipes).catch(() => {})
               }}
               onModeSwitch={handleModeSwitch}
+              onSelectPage={handleSelectPageWithModeSync}
               notify={(msg, type) => {
                 if (type === 'error') {
                   alert(`Error: ${msg}`)
@@ -1683,7 +1648,7 @@ export default function App() {
           )}
 
           {/* BLUEPRINTS (PHASE 7) */}
-          {activeSection === 'blueprints' && (
+          {activeSection === 'blueprints' && !selectedPage && (
             <BlueprintsManager
               sessionToken={sessionToken}
               activeMode={activeMode}
@@ -1710,8 +1675,21 @@ export default function App() {
           )}
 
           {/* SETTINGS SECTION */}
-          {activeSection === 'settings' && (
+          {activeSection === 'settings' && !selectedPage && (
             <div className="settings-view">
+              <div className="settings-header-nav">
+                <button
+                  type="button"
+                  className="settings-back-btn"
+                  onClick={() => {
+                    setActiveSection('home')
+                    setSelectedPage(null)
+                  }}
+                  title="Return to Workspace Dashboard"
+                >
+                  ← Back to Workspace
+                </button>
+              </div>
               <h1>Settings & Account</h1>
               <p className="section-subtext">Manage your workspace, personal interface, and authentication</p>
 

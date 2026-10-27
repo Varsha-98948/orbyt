@@ -266,6 +266,7 @@ export const DEFAULT_INTERFACE_SETTINGS = {
       { id: 'pages_tree', label: 'Workspace Pages Tree', visible: true },
       { id: 'quick_pinned', label: 'Pinned Shortcuts', visible: true },
       { id: 'nav_automations', label: 'Automations', visible: true },
+      { id: 'nav_blueprints', label: 'Blueprints', visible: true },
       { id: 'nav_settings', label: 'Settings', visible: true },
     ],
   },
