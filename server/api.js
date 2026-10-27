@@ -465,6 +465,44 @@ async function ensureSchema(sql) {
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipe_runs_user_id ON public.workspace_recipe_runs(user_id);`);
     await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipe_runs_status ON public.workspace_recipe_runs(status);`);
 
+    // Phase 7: Blueprints table
+    await sql.query(`
+      CREATE TABLE IF NOT EXISTS public.workspace_blueprints (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
+        user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        version INTEGER NOT NULL DEFAULT 1,
+        target_mode TEXT NOT NULL DEFAULT 'Personal',
+        config JSONB NOT NULL DEFAULT '{}'::jsonb,
+        include_content BOOLEAN NOT NULL DEFAULT FALSE,
+        content_bundle JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+
+    // Phase 7: Blueprint shares table
+    await sql.query(`
+      CREATE TABLE IF NOT EXISTS public.workspace_blueprint_shares (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        blueprint_id UUID NOT NULL REFERENCES public.workspace_blueprints(id) ON DELETE CASCADE,
+        shared_by_user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        shared_with_email TEXT NOT NULL,
+        shared_with_user_id UUID REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+        permission TEXT NOT NULL DEFAULT 'view',
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        UNIQUE(blueprint_id, shared_with_email)
+      );
+    `);
+
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprints_user_id ON public.workspace_blueprints(user_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprints_mode ON public.workspace_blueprints(target_mode);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprint_shares_blueprint_id ON public.workspace_blueprint_shares(blueprint_id);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprint_shares_email ON public.workspace_blueprint_shares(shared_with_email);`);
+    await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprint_shares_user_id ON public.workspace_blueprint_shares(shared_with_user_id);`);
+
     schemaChecked = true;
   } catch (err) {
     console.error('ensureSchema execution error:', err);
@@ -2416,6 +2454,702 @@ export async function handleApiRequest(req, res, dbUrl, branch = 'production') {
       }
 
       sendJson(res, 200, { ok: true, deletedId: recipeId });
+      return true;
+    }
+
+    // ========================================================================
+    // PHASE 7: BLUEPRINTS, SHARING & WORKSPACE TEMPLATES
+    // ========================================================================
+
+    const ALLOWED_WIDGET_TYPES = new Set([
+      'recent_pages',
+      'pinned_pages',
+      'tasks',
+      'project_shortcuts',
+      'deadlines'
+    ]);
+
+    /**
+     * Strictly sanitizes and validates blueprint configuration payload.
+     * Prevents arbitrary code, executable scripts, or malicious keys.
+     */
+    function sanitizeBlueprintConfig(rawConfig) {
+      if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
+        return {
+          dashboard_layout: { widgets: [] },
+          sidebar_preferences: { sections: [] },
+          mode_preferences: {},
+          custom_shortcuts: []
+        };
+      }
+
+      const safeConfig = {};
+
+      // 1. Dashboard layout
+      if (rawConfig.dashboard_layout && typeof rawConfig.dashboard_layout === 'object') {
+        const rawWidgets = Array.isArray(rawConfig.dashboard_layout.widgets)
+          ? rawConfig.dashboard_layout.widgets
+          : [];
+        const safeWidgets = [];
+        for (const w of rawWidgets.slice(0, 20)) {
+          if (w && typeof w === 'object' && ALLOWED_WIDGET_TYPES.has(w.type)) {
+            safeWidgets.push({
+              id: typeof w.id === 'string' ? w.id.slice(0, 50) : `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              type: w.type,
+              title: typeof w.title === 'string' ? w.title.slice(0, 100) : 'Widget',
+              enabled: !!w.enabled,
+              settings: w.settings && typeof w.settings === 'object' && !Array.isArray(w.settings) ? w.settings : {}
+            });
+          }
+        }
+        safeConfig.dashboard_layout = { widgets: safeWidgets };
+      } else {
+        safeConfig.dashboard_layout = { widgets: [] };
+      }
+
+      // 2. Sidebar preferences
+      if (rawConfig.sidebar_preferences && typeof rawConfig.sidebar_preferences === 'object') {
+        const rawSections = Array.isArray(rawConfig.sidebar_preferences.sections)
+          ? rawConfig.sidebar_preferences.sections
+          : [];
+        const safeSections = [];
+        for (const s of rawSections.slice(0, 20)) {
+          if (s && typeof s === 'object' && typeof s.id === 'string') {
+            safeSections.push({
+              id: s.id.slice(0, 50),
+              label: typeof s.label === 'string' ? s.label.slice(0, 50) : s.id,
+              visible: s.visible !== false,
+              locked: !!s.locked
+            });
+          }
+        }
+        safeConfig.sidebar_preferences = { sections: safeSections };
+      } else {
+        safeConfig.sidebar_preferences = { sections: [] };
+      }
+
+      // 3. Mode preferences
+      if (rawConfig.mode_preferences && typeof rawConfig.mode_preferences === 'object' && !Array.isArray(rawConfig.mode_preferences)) {
+        safeConfig.mode_preferences = rawConfig.mode_preferences;
+      } else {
+        safeConfig.mode_preferences = {};
+      }
+
+      // 4. Custom shortcuts
+      if (Array.isArray(rawConfig.custom_shortcuts)) {
+        const safeShortcuts = [];
+        for (const sc of rawConfig.custom_shortcuts.slice(0, 20)) {
+          if (sc && typeof sc === 'object' && typeof sc.title === 'string' && typeof sc.url === 'string') {
+            // Only allow http/https or relative paths
+            if (/^(https?:\/\/|\/)/.test(sc.url.trim())) {
+              safeShortcuts.push({
+                title: sc.title.slice(0, 100),
+                url: sc.url.trim().slice(0, 500),
+                mode: typeof sc.mode === 'string' ? sc.mode.slice(0, 50) : undefined
+              });
+            }
+          }
+        }
+        safeConfig.custom_shortcuts = safeShortcuts;
+      } else {
+        safeConfig.custom_shortcuts = [];
+      }
+
+      return safeConfig;
+    }
+
+    /**
+     * Sanitizes optional content bundle (sample template pages).
+     */
+    function sanitizeContentBundle(rawBundle) {
+      if (!rawBundle || typeof rawBundle !== 'object' || Array.isArray(rawBundle)) {
+        return { pages: [] };
+      }
+      const rawPages = Array.isArray(rawBundle.pages) ? rawBundle.pages : [];
+      const safePages = [];
+      for (const p of rawPages.slice(0, 5)) {
+        if (p && typeof p === 'object' && typeof p.title === 'string') {
+          safePages.push({
+            title: p.title.slice(0, 150),
+            icon: typeof p.icon === 'string' ? p.icon.slice(0, 10) : '📄',
+            blocks: Array.isArray(p.blocks)
+              ? p.blocks.slice(0, 20).map((b) => ({
+                  type: typeof b.type === 'string' ? b.type.slice(0, 30) : 'paragraph',
+                  content: typeof b.content === 'string' ? b.content.slice(0, 5000) : '',
+                  properties: b.properties && typeof b.properties === 'object' ? b.properties : {}
+                }))
+              : []
+          });
+        }
+      }
+      return { pages: safePages };
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/blueprints: List user & shared blueprints
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/blueprints' && req.method === 'GET') {
+      const parsedParams = new URLSearchParams(queryString || '');
+      const filterMode = parsedParams.get('mode');
+
+      let query = `
+        SELECT b.id, b.workspace_id, b.user_id, b.name, b.description, b.version,
+               b.target_mode, b.config, b.include_content, b.content_bundle,
+               b.created_at, b.updated_at,
+               u.email AS owner_email, u.name AS owner_name,
+               CASE
+                 WHEN b.user_id = $1 THEN 'owner'
+                 ELSE COALESCE(s.permission, 'view')
+               END AS user_permission,
+               (
+                 SELECT COUNT(*)::int
+                 FROM public.workspace_blueprint_shares
+                 WHERE blueprint_id = b.id
+               ) AS share_count
+        FROM public.workspace_blueprints b
+        JOIN neon_auth."user" u ON b.user_id = u.id
+        LEFT JOIN public.workspace_blueprint_shares s
+          ON s.blueprint_id = b.id AND (s.shared_with_email = $2 OR s.shared_with_user_id = $1)
+        WHERE (b.user_id = $1 OR s.id IS NOT NULL)
+      `;
+      const params = [user.id, user.email];
+
+      if (filterMode && filterMode !== 'all') {
+        query += ` AND b.target_mode = $3`;
+        params.push(filterMode);
+      }
+
+      query += ` ORDER BY b.updated_at DESC;`;
+
+      const rows = await sql.query(query, params);
+      sendJson(res, 200, { ok: true, blueprints: rows || [] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/blueprints: Create new blueprint
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/blueprints' && req.method === 'POST') {
+      const wsRows = await sql.query(`SELECT id FROM public.workspaces WHERE user_id = $1 LIMIT 1;`, [user.id]);
+      if (!wsRows || wsRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'User workspace not found' });
+        return true;
+      }
+      const workspaceId = wsRows[0].id;
+
+      const bodyStr = await readBody(req);
+      const {
+        name,
+        description = '',
+        target_mode = 'Personal',
+        config = {},
+        include_content = false,
+        content_bundle = {}
+      } = JSON.parse(bodyStr || '{}');
+
+      if (!name || typeof name !== 'string' || !name.trim()) {
+        sendJson(res, 400, { ok: false, error: 'Blueprint name is required.' });
+        return true;
+      }
+
+      const safeName = name.trim().slice(0, 100);
+      const safeDesc = typeof description === 'string' ? description.trim().slice(0, 500) : '';
+      const safeMode = typeof target_mode === 'string' && target_mode.trim() ? target_mode.trim().slice(0, 50) : 'Personal';
+      const safeConfig = sanitizeBlueprintConfig(config);
+      const safeIncludeContent = !!include_content;
+      const safeContentBundle = safeIncludeContent ? sanitizeContentBundle(content_bundle) : { pages: [] };
+
+      const inserted = await sql.query(
+        `INSERT INTO public.workspace_blueprints
+         (workspace_id, user_id, name, description, version, target_mode, config, include_content, content_bundle)
+         VALUES ($1, $2, $3, $4, 1, $5, $6::jsonb, $7, $8::jsonb)
+         RETURNING *, 'owner' AS user_permission;`,
+        [
+          workspaceId,
+          user.id,
+          safeName,
+          safeDesc,
+          safeMode,
+          JSON.stringify(safeConfig),
+          safeIncludeContent,
+          JSON.stringify(safeContentBundle)
+        ]
+      );
+
+      sendJson(res, 201, { ok: true, blueprint: inserted[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/blueprints/import: Import portable JSON blueprint
+    // ----------------------------------------------------
+    if (pathname === '/api/workspace/blueprints/import' && req.method === 'POST') {
+      const wsRows = await sql.query(`SELECT id FROM public.workspaces WHERE user_id = $1 LIMIT 1;`, [user.id]);
+      if (!wsRows || wsRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'User workspace not found' });
+        return true;
+      }
+      const workspaceId = wsRows[0].id;
+
+      const bodyStr = await readBody(req);
+      if (!bodyStr || bodyStr.length > 500000) {
+        sendJson(res, 400, { ok: false, error: 'Blueprint import payload exceeds size limit (500KB max).' });
+        return true;
+      }
+
+      let parsedImport;
+      try {
+        parsedImport = JSON.parse(bodyStr);
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'Malformed JSON payload in blueprint import file.' });
+        return true;
+      }
+
+      if (parsedImport.format !== 'orbyt-blueprint') {
+        sendJson(res, 400, { ok: false, error: 'Invalid blueprint format. Expected format "orbyt-blueprint".' });
+        return true;
+      }
+
+      const bpData = parsedImport.blueprint || parsedImport;
+      if (!bpData.name || typeof bpData.name !== 'string') {
+        sendJson(res, 400, { ok: false, error: 'Blueprint must include a valid name.' });
+        return true;
+      }
+
+      const safeName = `Imported: ${bpData.name.trim()}`.slice(0, 100);
+      const safeDesc = typeof bpData.description === 'string' ? bpData.description.trim().slice(0, 500) : '';
+      const safeMode = typeof bpData.target_mode === 'string' ? bpData.target_mode.trim().slice(0, 50) : 'Personal';
+      const safeConfig = sanitizeBlueprintConfig(bpData.config);
+      const safeIncludeContent = !!bpData.include_content;
+      const safeContentBundle = safeIncludeContent ? sanitizeContentBundle(bpData.content_bundle) : { pages: [] };
+
+      // Strictly discard any imported user_id, workspace_id, or share permissions
+      const imported = await sql.query(
+        `INSERT INTO public.workspace_blueprints
+         (workspace_id, user_id, name, description, version, target_mode, config, include_content, content_bundle)
+         VALUES ($1, $2, $3, $4, 1, $5, $6::jsonb, $7, $8::jsonb)
+         RETURNING *, 'owner' AS user_permission;`,
+        [
+          workspaceId,
+          user.id,
+          safeName,
+          safeDesc,
+          safeMode,
+          JSON.stringify(safeConfig),
+          safeIncludeContent,
+          JSON.stringify(safeContentBundle)
+        ]
+      );
+
+      sendJson(res, 201, { ok: true, blueprint: imported[0], message: 'Blueprint imported successfully' });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // GET /api/workspace/blueprints/:id: Get single blueprint & shares
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/blueprints/') && !pathname.includes('/shares') && !pathname.endsWith('/apply') && !pathname.endsWith('/duplicate') && req.method === 'GET') {
+      const blueprintId = pathname.replace('/api/workspace/blueprints/', '').trim();
+
+      const rows = await sql.query(
+        `SELECT b.*, u.email AS owner_email, u.name AS owner_name,
+                CASE
+                  WHEN b.user_id = $1 THEN 'owner'
+                  ELSE COALESCE(s.permission, 'view')
+                END AS user_permission
+         FROM public.workspace_blueprints b
+         JOIN neon_auth."user" u ON b.user_id = u.id
+         LEFT JOIN public.workspace_blueprint_shares s
+           ON s.blueprint_id = b.id AND (s.shared_with_email = $2 OR s.shared_with_user_id = $1)
+         WHERE b.id = $3 AND (b.user_id = $1 OR s.id IS NOT NULL)
+         LIMIT 1;`,
+        [user.id, user.email, blueprintId]
+      );
+
+      if (!rows || rows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Blueprint not found or access denied.' });
+        return true;
+      }
+
+      const blueprint = rows[0];
+      let shares = [];
+      if (blueprint.user_permission === 'owner') {
+        shares = await sql.query(
+          `SELECT id, blueprint_id, shared_with_email, permission, created_at
+           FROM public.workspace_blueprint_shares
+           WHERE blueprint_id = $1
+           ORDER BY created_at DESC;`,
+          [blueprintId]
+        );
+      }
+
+      sendJson(res, 200, { ok: true, blueprint, shares });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/blueprints/:id/duplicate: Duplicate blueprint
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/blueprints/') && pathname.endsWith('/duplicate') && req.method === 'POST') {
+      const blueprintId = pathname.replace('/api/workspace/blueprints/', '').replace('/duplicate', '').trim();
+
+      const existingRows = await sql.query(
+        `SELECT b.* FROM public.workspace_blueprints b
+         LEFT JOIN public.workspace_blueprint_shares s
+           ON s.blueprint_id = b.id AND (s.shared_with_email = $2 OR s.shared_with_user_id = $1)
+         WHERE b.id = $3 AND (b.user_id = $1 OR s.id IS NOT NULL)
+         LIMIT 1;`,
+        [user.id, user.email, blueprintId]
+      );
+
+      if (!existingRows || existingRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Blueprint not found or access denied.' });
+        return true;
+      }
+      const orig = existingRows[0];
+
+      const wsRows = await sql.query(`SELECT id FROM public.workspaces WHERE user_id = $1 LIMIT 1;`, [user.id]);
+      const workspaceId = wsRows[0]?.id || orig.workspace_id;
+
+      const dupName = `Copy of ${orig.name}`.slice(0, 100);
+
+      const duplicated = await sql.query(
+        `INSERT INTO public.workspace_blueprints
+         (workspace_id, user_id, name, description, version, target_mode, config, include_content, content_bundle)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb)
+         RETURNING *, 'owner' AS user_permission;`,
+        [
+          workspaceId,
+          user.id,
+          dupName,
+          orig.description,
+          orig.version,
+          orig.target_mode,
+          JSON.stringify(orig.config || {}),
+          orig.include_content,
+          JSON.stringify(orig.content_bundle || {})
+        ]
+      );
+
+      sendJson(res, 201, { ok: true, blueprint: duplicated[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // PATCH /api/workspace/blueprints/:id: Update blueprint
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/blueprints/') && !pathname.includes('/shares') && !pathname.endsWith('/apply') && req.method === 'PATCH') {
+      const blueprintId = pathname.replace('/api/workspace/blueprints/', '').trim();
+
+      // Check edit authorization
+      const authCheck = await sql.query(
+        `SELECT b.id, b.user_id,
+                CASE WHEN b.user_id = $1 THEN 'owner' ELSE s.permission END AS perm
+         FROM public.workspace_blueprints b
+         LEFT JOIN public.workspace_blueprint_shares s
+           ON s.blueprint_id = b.id AND (s.shared_with_email = $2 OR s.shared_with_user_id = $1)
+         WHERE b.id = $3 AND (b.user_id = $1 OR (s.id IS NOT NULL AND s.permission = 'edit'))
+         LIMIT 1;`,
+        [user.id, user.email, blueprintId]
+      );
+
+      if (!authCheck || authCheck.length === 0) {
+        sendJson(res, 403, { ok: false, error: 'You do not have permission to edit this blueprint.' });
+        return true;
+      }
+
+      const bodyStr = await readBody(req);
+      const {
+        name,
+        description,
+        target_mode,
+        config,
+        include_content,
+        content_bundle
+      } = JSON.parse(bodyStr || '{}');
+
+      if (name !== undefined && (!name || typeof name !== 'string' || !name.trim())) {
+        sendJson(res, 400, { ok: false, error: 'Blueprint name cannot be empty.' });
+        return true;
+      }
+
+      const safeConfig = config !== undefined ? sanitizeBlueprintConfig(config) : null;
+      const safeContent = content_bundle !== undefined ? sanitizeContentBundle(content_bundle) : null;
+
+      const updated = await sql.query(
+        `UPDATE public.workspace_blueprints
+         SET name = COALESCE($1, name),
+             description = COALESCE($2, description),
+             target_mode = COALESCE($3, target_mode),
+             config = CASE WHEN $4::jsonb IS NOT NULL THEN $4::jsonb ELSE config END,
+             include_content = COALESCE($5, include_content),
+             content_bundle = CASE WHEN $6::jsonb IS NOT NULL THEN $6::jsonb ELSE content_bundle END,
+             updated_at = NOW()
+         WHERE id = $7
+         RETURNING *;`,
+        [
+          name !== undefined ? name.trim().slice(0, 100) : null,
+          description !== undefined ? description.trim().slice(0, 500) : null,
+          target_mode !== undefined ? target_mode.trim().slice(0, 50) : null,
+          safeConfig ? JSON.stringify(safeConfig) : null,
+          include_content !== undefined ? !!include_content : null,
+          safeContent ? JSON.stringify(safeContent) : null,
+          blueprintId
+        ]
+      );
+
+      sendJson(res, 200, { ok: true, blueprint: updated[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // DELETE /api/workspace/blueprints/:id: Delete blueprint (Owner only)
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/blueprints/') && !pathname.includes('/shares') && req.method === 'DELETE') {
+      const blueprintId = pathname.replace('/api/workspace/blueprints/', '').trim();
+
+      // Only owner can delete
+      const deleted = await sql.query(
+        `DELETE FROM public.workspace_blueprints
+         WHERE id = $1 AND user_id = $2
+         RETURNING id;`,
+        [blueprintId, user.id]
+      );
+
+      if (!deleted || deleted.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Blueprint not found or unauthorized to delete (owner required).' });
+        return true;
+      }
+
+      sendJson(res, 200, { ok: true, deletedId: blueprintId });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/blueprints/:id/shares: Add / update share
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/blueprints/') && pathname.endsWith('/shares') && req.method === 'POST') {
+      const blueprintId = pathname.replace('/api/workspace/blueprints/', '').replace('/shares', '').trim();
+
+      // Verify owner
+      const bpCheck = await sql.query(
+        `SELECT id, name FROM public.workspace_blueprints WHERE id = $1 AND user_id = $2;`,
+        [blueprintId, user.id]
+      );
+      if (!bpCheck || bpCheck.length === 0) {
+        sendJson(res, 403, { ok: false, error: 'Only the blueprint owner can manage sharing permissions.' });
+        return true;
+      }
+
+      const bodyStr = await readBody(req);
+      const { email, permission = 'view' } = JSON.parse(bodyStr || '{}');
+
+      if (!email || typeof email !== 'string' || !email.includes('@')) {
+        sendJson(res, 400, { ok: false, error: 'A valid email address is required.' });
+        return true;
+      }
+      const trimmedEmail = email.trim().toLowerCase();
+
+      if (trimmedEmail === user.email.toLowerCase()) {
+        sendJson(res, 400, { ok: false, error: 'You are already the owner of this blueprint.' });
+        return true;
+      }
+
+      const safePerm = permission === 'edit' ? 'edit' : 'view';
+
+      // Check if target email corresponds to registered neon_auth user
+      const targetUserRows = await sql.query(
+        `SELECT id FROM neon_auth."user" WHERE LOWER(email) = $1 LIMIT 1;`,
+        [trimmedEmail]
+      );
+      const targetUserId = targetUserRows && targetUserRows.length > 0 ? targetUserRows[0].id : null;
+
+      const shareResult = await sql.query(
+        `INSERT INTO public.workspace_blueprint_shares
+         (blueprint_id, shared_by_user_id, shared_with_email, shared_with_user_id, permission)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (blueprint_id, shared_with_email)
+         DO UPDATE SET permission = EXCLUDED.permission,
+                       shared_with_user_id = EXCLUDED.shared_with_user_id
+         RETURNING *;`,
+        [blueprintId, user.id, trimmedEmail, targetUserId, safePerm]
+      );
+
+      sendJson(res, 200, { ok: true, share: shareResult[0] });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // DELETE /api/workspace/blueprints/:id/shares/:shareId: Revoke share
+    // ----------------------------------------------------
+    if (pathname.includes('/api/workspace/blueprints/') && pathname.includes('/shares/') && req.method === 'DELETE') {
+      const parts = pathname.split('/shares/');
+      const blueprintId = parts[0].replace('/api/workspace/blueprints/', '').trim();
+      const shareId = parts[1].trim();
+
+      // Verify owner
+      const bpCheck = await sql.query(
+        `SELECT id FROM public.workspace_blueprints WHERE id = $1 AND user_id = $2;`,
+        [blueprintId, user.id]
+      );
+      if (!bpCheck || bpCheck.length === 0) {
+        sendJson(res, 403, { ok: false, error: 'Only the blueprint owner can revoke sharing permissions.' });
+        return true;
+      }
+
+      await sql.query(
+        `DELETE FROM public.workspace_blueprint_shares
+         WHERE id = $1 AND blueprint_id = $2;`,
+        [shareId, blueprintId]
+      );
+
+      sendJson(res, 200, { ok: true, deletedShareId: shareId });
+      return true;
+    }
+
+    // ----------------------------------------------------
+    // POST /api/workspace/blueprints/:id/apply: Apply blueprint to interface
+    // ----------------------------------------------------
+    if (pathname.startsWith('/api/workspace/blueprints/') && pathname.endsWith('/apply') && req.method === 'POST') {
+      const blueprintId = pathname.replace('/api/workspace/blueprints/', '').replace('/apply', '').trim();
+
+      // Verify view/use permission
+      const bpRows = await sql.query(
+        `SELECT b.* FROM public.workspace_blueprints b
+         LEFT JOIN public.workspace_blueprint_shares s
+           ON s.blueprint_id = b.id AND (s.shared_with_email = $2 OR s.shared_with_user_id = $1)
+         WHERE b.id = $3 AND (b.user_id = $1 OR s.id IS NOT NULL)
+         LIMIT 1;`,
+        [user.id, user.email, blueprintId]
+      );
+
+      if (!bpRows || bpRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Blueprint not found or access denied.' });
+        return true;
+      }
+      const blueprint = bpRows[0];
+
+      const bodyStr = await readBody(req);
+      const {
+        apply_mode = true,
+        apply_dashboard = true,
+        apply_sidebar = true,
+        apply_mode_prefs = true,
+        apply_content = false
+      } = JSON.parse(bodyStr || '{}');
+
+      // Fetch user workspace
+      const wsRows = await sql.query(`SELECT id FROM public.workspaces WHERE user_id = $1 LIMIT 1;`, [user.id]);
+      if (!wsRows || wsRows.length === 0) {
+        sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+        return true;
+      }
+      const workspaceId = wsRows[0].id;
+
+      // Ensure user interface settings record exists
+      let ifRows = await sql.query(
+        `SELECT * FROM public.workspace_interface_settings WHERE user_id = $1 LIMIT 1;`,
+        [user.id]
+      );
+      if (!ifRows || ifRows.length === 0) {
+        ifRows = await sql.query(
+          `INSERT INTO public.workspace_interface_settings
+           (workspace_id, user_id, active_mode, dashboard_layout, sidebar_preferences, mode_preferences)
+           VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb)
+           RETURNING *;`,
+          [
+            workspaceId,
+            user.id,
+            blueprint.target_mode || 'Personal',
+            JSON.stringify(blueprint.config?.dashboard_layout || { widgets: [] }),
+            JSON.stringify(blueprint.config?.sidebar_preferences || { sections: [] }),
+            JSON.stringify(blueprint.config?.mode_preferences || {})
+          ]
+        );
+      }
+      const currentIf = ifRows[0];
+
+      const newActiveMode = apply_mode && blueprint.target_mode ? blueprint.target_mode : currentIf.active_mode;
+      const newDashboard = apply_dashboard && blueprint.config?.dashboard_layout
+        ? blueprint.config.dashboard_layout
+        : currentIf.dashboard_layout;
+      const newSidebar = apply_sidebar && blueprint.config?.sidebar_preferences
+        ? blueprint.config.sidebar_preferences
+        : currentIf.sidebar_preferences;
+
+      let newModePrefs = currentIf.mode_preferences || {};
+      if (apply_mode_prefs && blueprint.config?.mode_preferences) {
+        newModePrefs = {
+          ...newModePrefs,
+          ...blueprint.config.mode_preferences
+        };
+      }
+
+      const updatedIf = await sql.query(
+        `UPDATE public.workspace_interface_settings
+         SET active_mode = $1,
+             dashboard_layout = $2::jsonb,
+             sidebar_preferences = $3::jsonb,
+             mode_preferences = $4::jsonb,
+             updated_at = NOW()
+         WHERE user_id = $5
+         RETURNING *;`,
+        [
+          newActiveMode,
+          JSON.stringify(newDashboard),
+          JSON.stringify(newSidebar),
+          JSON.stringify(newModePrefs),
+          user.id
+        ]
+      );
+
+      // If apply_content is explicitly requested and blueprint has content_bundle
+      let createdPagesCount = 0;
+      if (apply_content && blueprint.include_content && blueprint.content_bundle?.pages) {
+        const pagesToCreate = Array.isArray(blueprint.content_bundle.pages) ? blueprint.content_bundle.pages : [];
+        for (const p of pagesToCreate) {
+          const pInsert = await sql.query(
+            `INSERT INTO public.workspace_pages (workspace_id, user_id, title, content, icon, mode)
+             VALUES ($1, $2, $3, '', $4, $5)
+             RETURNING id;`,
+            [
+              workspaceId,
+              user.id,
+              `${p.title} (from ${blueprint.name})`.slice(0, 200),
+              p.icon || '📄',
+              blueprint.target_mode || 'Personal'
+            ]
+          );
+          const pageId = pInsert[0].id;
+          createdPagesCount++;
+
+          if (Array.isArray(p.blocks)) {
+            for (let bIdx = 0; bIdx < p.blocks.length; bIdx++) {
+              const b = p.blocks[bIdx];
+              await sql.query(
+                `INSERT INTO public.workspace_page_blocks (page_id, user_id, type, content, properties, position)
+                 VALUES ($1, $2, $3, $4, $5::jsonb, $6);`,
+                [
+                  pageId,
+                  user.id,
+                  b.type || 'paragraph',
+                  b.content || '',
+                  JSON.stringify(b.properties || {}),
+                  bIdx
+                ]
+              );
+            }
+          }
+        }
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        message: `Blueprint "${blueprint.name}" applied successfully!`,
+        interfaceSettings: updatedIf[0],
+        appliedMode: newActiveMode,
+        createdPagesCount
+      });
       return true;
     }
 

@@ -204,13 +204,45 @@ async function init() {
     );
   `);
 
-  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipes_user_id ON public.workspace_recipes(user_id);`);
-  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipes_mode ON public.workspace_recipes(user_id, mode);`);
-  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipe_runs_recipe_id ON public.workspace_recipe_runs(recipe_id);`);
-  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipe_runs_user_id ON public.workspace_recipe_runs(user_id);`);
-  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_recipe_runs_status ON public.workspace_recipe_runs(status);`);
+  // Phase 7: Blueprints table
+  await sql.query(`
+    CREATE TABLE IF NOT EXISTS public.workspace_blueprints (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      workspace_id UUID NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      version INTEGER NOT NULL DEFAULT 1,
+      target_mode TEXT NOT NULL DEFAULT 'Personal',
+      config JSONB NOT NULL DEFAULT '{}'::jsonb,
+      include_content BOOLEAN NOT NULL DEFAULT FALSE,
+      content_bundle JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
 
-  console.log('Schema created and migrated successfully for Phase 1 - Phase 6 (Automation Recipes)!');
+  // Phase 7: Blueprint shares table
+  await sql.query(`
+    CREATE TABLE IF NOT EXISTS public.workspace_blueprint_shares (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      blueprint_id UUID NOT NULL REFERENCES public.workspace_blueprints(id) ON DELETE CASCADE,
+      shared_by_user_id UUID NOT NULL REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+      shared_with_email TEXT NOT NULL,
+      shared_with_user_id UUID REFERENCES neon_auth."user"(id) ON DELETE CASCADE,
+      permission TEXT NOT NULL DEFAULT 'view',
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      UNIQUE(blueprint_id, shared_with_email)
+    );
+  `);
+
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprints_user_id ON public.workspace_blueprints(user_id);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprints_mode ON public.workspace_blueprints(target_mode);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprint_shares_blueprint_id ON public.workspace_blueprint_shares(blueprint_id);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprint_shares_email ON public.workspace_blueprint_shares(shared_with_email);`);
+  await sql.query(`CREATE INDEX IF NOT EXISTS idx_workspace_blueprint_shares_user_id ON public.workspace_blueprint_shares(shared_with_user_id);`);
+
+  console.log('Schema created and migrated successfully for Phase 1 - Phase 7 (Blueprints & Sharing)!');
 }
 
 init().catch((err) => {

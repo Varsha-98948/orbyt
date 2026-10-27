@@ -8,6 +8,7 @@ import { DashboardBuilder } from './components/widgets/DashboardBuilder'
 import { SidebarCustomizerModal } from './components/widgets/SidebarCustomizerModal'
 import { CommandPalette } from './components/CommandPalette'
 import { AutomationsManager } from './components/AutomationsManager'
+import { BlueprintsManager } from './components/BlueprintsManager'
 import { actionRegistry, safeOpenExternalTool, type ActionContext } from './lib/actions'
 import {
   fetchUserWorkspace,
@@ -31,6 +32,8 @@ import {
   savePageBlocks,
   fetchWorkspaceRecipes,
   runWorkspaceRecipe,
+  fetchWorkspaceBlueprints,
+  applyWorkspaceBlueprint,
   type PageBlock,
   type UserProfile,
   type Workspace,
@@ -42,10 +45,11 @@ import {
   type WorkspaceTask,
   type WorkspaceDeadline,
   type WorkspaceRecipe,
+  type WorkspaceBlueprint,
 } from './lib/api'
 import './App.css'
 
-type NavSection = 'home' | 'pages' | 'automations' | 'settings'
+type NavSection = 'home' | 'pages' | 'automations' | 'blueprints' | 'settings'
 
 const MODES: { id: OrbytMode; label: string; icon: string; description: string; color: string }[] = [
   { id: 'Work', label: 'Work', icon: '💼', description: 'Professional tasks, deliverables & team priorities', color: '#38bdf8' },
@@ -62,6 +66,7 @@ const DEFAULT_SIDEBAR_SECTIONS = [
   { id: 'quick_pinned', label: 'Pinned Shortcuts', visible: true },
   { id: 'pages_tree', label: 'Workspace Pages Tree', visible: true },
   { id: 'nav_automations', label: 'Automations', visible: true },
+  { id: 'nav_blueprints', label: 'Blueprints', visible: true },
   { id: 'nav_settings', label: 'Settings', visible: true },
 ]
 
@@ -110,6 +115,10 @@ export default function App() {
   // Phase 6: Automation Recipes state
   const [recipes, setRecipes] = useState<WorkspaceRecipe[]>([])
   const [initialOpenCreateRecipe, setInitialOpenCreateRecipe] = useState(false)
+
+  // Phase 7: Blueprints state
+  const [blueprints, setBlueprints] = useState<WorkspaceBlueprint[]>([])
+  const [initialOpenCreateBlueprint, setInitialOpenCreateBlueprint] = useState(false)
 
   // Initialize and verify session on load
   const loadSession = useCallback(async (tokenOverride?: string) => {
@@ -166,12 +175,20 @@ export default function App() {
         } catch (e) {
           console.warn('Recipes load fallback:', e)
         }
+
+        try {
+          const loadedBlueprints = await fetchWorkspaceBlueprints('all', token)
+          setBlueprints(loadedBlueprints)
+        } catch (e) {
+          console.warn('Blueprints load fallback:', e)
+        }
       } else {
         setUser(null)
         setWorkspace(null)
         setSessionToken(null)
         setInterfaceSettings(null)
         setRecipes([])
+        setBlueprints([])
       }
     } catch (err) {
       console.error('Session load error:', err)
@@ -659,7 +676,50 @@ export default function App() {
     [recipes, sessionToken, handleModeSwitch, loadPages]
   )
 
-  // Phase 5 & 6: Central Action Context
+  // Phase 7: Apply Blueprint execution handler
+  const handleApplyBlueprint = useCallback(
+    async (
+      blueprintId: string,
+      options?: {
+        apply_mode?: boolean
+        apply_dashboard?: boolean
+        apply_sidebar?: boolean
+        apply_mode_prefs?: boolean
+        apply_content?: boolean
+      }
+    ) => {
+      const target = blueprints.find((b) => b.id === blueprintId)
+      try {
+        const res = await applyWorkspaceBlueprint(blueprintId, options, sessionToken || undefined)
+        if (res.ok) {
+          try {
+            const ifSettings = await fetchInterfaceSettings(sessionToken || undefined)
+            setInterfaceSettings(ifSettings)
+            if (options?.apply_mode !== false && res.appliedMode) {
+              setActiveMode(res.appliedMode as OrbytMode)
+            }
+          } catch (e) {
+            console.warn('Failed to refresh interface settings after blueprint apply:', e)
+          }
+          await Promise.all([
+            loadPages(),
+            fetchWorkspaceDeadlines(sessionToken || undefined).then(setDeadlines).catch(() => {}),
+            fetchWorkspaceTasks(sessionToken || undefined).then(setTasks).catch(() => {}),
+            fetchWorkspaceBlueprints('all', sessionToken || undefined).then(setBlueprints).catch(() => {}),
+          ])
+          alert(`Blueprint "${target?.name || 'Workspace Blueprint'}" applied successfully!`)
+        } else {
+          alert(`Failed to apply blueprint: ${res.message || 'Unknown error'}`)
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Application failed'
+        alert(`Blueprint apply failed: ${msg}`)
+      }
+    },
+    [blueprints, sessionToken, loadPages]
+  )
+
+  // Phase 5, 6 & 7: Central Action Context
   const actionContext = useMemo<ActionContext>(
     () => ({
       activeMode,
@@ -710,6 +770,16 @@ export default function App() {
         setInitialOpenCreateRecipe(true)
       },
       runRecipe: handleRunRecipe,
+      openBlueprintsView: () => {
+        setActiveSection('blueprints')
+        setSelectedPage(null)
+      },
+      openCreateBlueprintModal: () => {
+        setActiveSection('blueprints')
+        setSelectedPage(null)
+        setInitialOpenCreateBlueprint(true)
+      },
+      applyBlueprint: handleApplyBlueprint,
     }),
     [
       activeMode,
@@ -721,6 +791,7 @@ export default function App() {
       handleSelectPageWithModeSync,
       handleCreateChecklistItem,
       handleRunRecipe,
+      handleApplyBlueprint,
     ]
   )
 
@@ -751,7 +822,34 @@ export default function App() {
     }
   }, [recipes, handleRunRecipe])
 
-  // Phase 5: Global Keyboard Shortcuts (Ctrl+K, Cmd+K, Alt+N, Alt+H, Alt+D, Alt+T, Alt+A, Alt+1-4)
+  // Phase 7: Dynamically register available blueprints in action registry so they can be previewed/applied from Command Palette
+  useEffect(() => {
+    const registeredIds: string[] = []
+    for (const bp of blueprints) {
+      const actionId = `blueprint:apply-${bp.id}`
+      registeredIds.push(actionId)
+      actionRegistry.register({
+        id: actionId,
+        label: `Apply Blueprint: ${bp.name}`,
+        description: bp.description || `Apply workspace layout and configuration for ${bp.target_mode || 'all modes'}`,
+        category: 'blueprint',
+        icon: '📐',
+        keywords: ['blueprint', 'workspace', 'template', 'layout', bp.name.toLowerCase()],
+        run: async () => {
+          if (confirm(`Apply blueprint "${bp.name}" to your workspace interface?`)) {
+            await handleApplyBlueprint(bp.id)
+          }
+        },
+      })
+    }
+    return () => {
+      for (const id of registeredIds) {
+        actionRegistry.unregister(id)
+      }
+    }
+  }, [blueprints, handleApplyBlueprint])
+
+  // Phase 5: Global Keyboard Shortcuts (Ctrl+K, Cmd+K, Alt+N, Alt+H, Alt+D, Alt+T, Alt+A, Alt+B, Alt+1-4)
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       // 1. Ctrl+K or Cmd+K: Always toggle Command Palette
@@ -809,7 +907,14 @@ export default function App() {
         return
       }
 
-      // 7. Alt+1 to Alt+4: Mode switching
+      // 7. Alt+B: Open Blueprints View
+      if (e.altKey && (e.key === 'b' || e.key === 'B')) {
+        e.preventDefault()
+        actionRegistry.execute('blueprint:open-view', actionContext)
+        return
+      }
+
+      // 8. Alt+1 to Alt+4: Mode switching
       if (e.altKey && e.key === '1') {
         e.preventDefault()
         actionRegistry.execute('mode:switch-work', actionContext)
@@ -1126,7 +1231,25 @@ export default function App() {
                   >
                     <span className="nav-icon">⚡</span>
                     <span>Automations</span>
-                    <span className="badge-soon">Coming</span>
+                    {recipes.length > 0 && <span className="nav-count">{recipes.length}</span>}
+                  </button>
+                )
+              }
+
+              if (section.id === 'nav_blueprints') {
+                return (
+                  <button
+                    key="nav_blueprints"
+                    type="button"
+                    className={`nav-item ${activeSection === 'blueprints' && !selectedPage ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveSection('blueprints')
+                      setSelectedPage(null)
+                    }}
+                  >
+                    <span className="nav-icon">📐</span>
+                    <span>Blueprints</span>
+                    {blueprints.length > 0 && <span className="nav-count">{blueprints.length}</span>}
                   </button>
                 )
               }
@@ -1499,6 +1622,33 @@ export default function App() {
               }}
               initialOpenCreate={initialOpenCreateRecipe}
               onResetInitialOpenCreate={() => setInitialOpenCreateRecipe(false)}
+            />
+          )}
+
+          {/* BLUEPRINTS (PHASE 7) */}
+          {activeSection === 'blueprints' && (
+            <BlueprintsManager
+              sessionToken={sessionToken}
+              activeMode={activeMode}
+              pages={pages}
+              interfaceSettings={interfaceSettings}
+              onRefreshData={() => {
+                loadPages()
+                fetchWorkspaceBlueprints('all', sessionToken || undefined).then(setBlueprints).catch(() => {})
+                fetchInterfaceSettings(sessionToken || undefined).then(setInterfaceSettings).catch(() => {})
+              }}
+              onModeSwitch={handleModeSwitch}
+              notify={(msg, type) => {
+                if (type === 'error') {
+                  alert(`Error: ${msg}`)
+                } else if (type === 'warning') {
+                  alert(`Warning: ${msg}`)
+                } else {
+                  console.log(`[Notification ${type}]:`, msg)
+                }
+              }}
+              initialOpenCreate={initialOpenCreateBlueprint}
+              onResetInitialOpenCreate={() => setInitialOpenCreateBlueprint(false)}
             />
           )}
 

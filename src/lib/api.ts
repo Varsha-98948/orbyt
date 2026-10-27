@@ -877,4 +877,249 @@ export async function fetchGlobalRecipeRuns(
   return data.runs || []
 }
 
+// ============================================================================
+// Phase 7: Blueprints & Sharing Types & API Client
+// ============================================================================
+
+export interface BlueprintContentPage {
+  title: string
+  icon?: string
+  blocks?: Array<{ type: string; content: string; properties?: Record<string, unknown> }>
+}
+
+export interface BlueprintContentBundle {
+  pages?: BlueprintContentPage[]
+}
+
+export interface BlueprintShare {
+  id: string
+  blueprint_id: string
+  shared_by_user_id: string
+  shared_with_email: string
+  shared_with_user_id?: string | null
+  permission: 'view' | 'edit'
+  created_at: string
+}
+
+export interface WorkspaceBlueprint {
+  id: string
+  workspace_id: string
+  user_id: string
+  name: string
+  description?: string
+  version: number
+  target_mode: OrbytMode
+  config: {
+    dashboard_layout?: DashboardLayout
+    sidebar_preferences?: SidebarPreferences
+    mode_preferences?: Record<string, ModePreference>
+    custom_shortcuts?: Array<{ title: string; url: string; mode?: string }>
+  }
+  include_content: boolean
+  content_bundle?: BlueprintContentBundle
+  created_at: string
+  updated_at: string
+  owner_email?: string
+  owner_name?: string
+  user_permission: 'owner' | 'view' | 'edit'
+  share_count?: number
+}
+
+export interface ExportedBlueprintFile {
+  format: 'orbyt-blueprint'
+  version: 1
+  exported_at: string
+  blueprint: {
+    name: string
+    description?: string
+    target_mode: OrbytMode
+    config: WorkspaceBlueprint['config']
+    include_content: boolean
+    content_bundle?: BlueprintContentBundle
+  }
+}
+
+export async function fetchWorkspaceBlueprints(
+  mode?: OrbytMode | 'all',
+  token?: string
+): Promise<WorkspaceBlueprint[]> {
+  const url = mode && mode !== 'all'
+    ? `/api/workspace/blueprints?mode=${encodeURIComponent(mode)}`
+    : '/api/workspace/blueprints'
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to fetch blueprints')
+  }
+  return data.blueprints || []
+}
+
+export async function fetchWorkspaceBlueprint(
+  id: string,
+  token?: string
+): Promise<{ blueprint: WorkspaceBlueprint; shares: BlueprintShare[] }> {
+  const res = await fetch(`/api/workspace/blueprints/${encodeURIComponent(id)}`, {
+    method: 'GET',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok || !data.blueprint) {
+    throw new Error(data.error || 'Failed to fetch blueprint details')
+  }
+  return { blueprint: data.blueprint, shares: data.shares || [] }
+}
+
+export async function createWorkspaceBlueprint(
+  blueprint: Partial<WorkspaceBlueprint>,
+  token?: string
+): Promise<WorkspaceBlueprint> {
+  const res = await fetch('/api/workspace/blueprints', {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify(blueprint),
+  })
+  const data = await res.json()
+  if (!data.ok || !data.blueprint) {
+    throw new Error(data.error || 'Failed to create blueprint')
+  }
+  return data.blueprint
+}
+
+export async function updateWorkspaceBlueprint(
+  id: string,
+  updates: Partial<WorkspaceBlueprint>,
+  token?: string
+): Promise<WorkspaceBlueprint> {
+  const res = await fetch(`/api/workspace/blueprints/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify(updates),
+  })
+  const data = await res.json()
+  if (!data.ok || !data.blueprint) {
+    throw new Error(data.error || 'Failed to update blueprint')
+  }
+  return data.blueprint
+}
+
+export async function duplicateWorkspaceBlueprint(
+  id: string,
+  token?: string
+): Promise<WorkspaceBlueprint> {
+  const res = await fetch(`/api/workspace/blueprints/${encodeURIComponent(id)}/duplicate`, {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok || !data.blueprint) {
+    throw new Error(data.error || 'Failed to duplicate blueprint')
+  }
+  return data.blueprint
+}
+
+export async function deleteWorkspaceBlueprint(
+  id: string,
+  token?: string
+): Promise<void> {
+  const res = await fetch(`/api/workspace/blueprints/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to delete blueprint')
+  }
+}
+
+export async function shareWorkspaceBlueprint(
+  id: string,
+  data: { email: string; permission: 'view' | 'edit' },
+  token?: string
+): Promise<BlueprintShare> {
+  const res = await fetch(`/api/workspace/blueprints/${encodeURIComponent(id)}/shares`, {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify(data),
+  })
+  const resData = await res.json()
+  if (!resData.ok || !resData.share) {
+    throw new Error(resData.error || 'Failed to share blueprint')
+  }
+  return resData.share
+}
+
+export async function revokeWorkspaceBlueprintShare(
+  id: string,
+  shareId: string,
+  token?: string
+): Promise<void> {
+  const res = await fetch(`/api/workspace/blueprints/${encodeURIComponent(id)}/shares/${encodeURIComponent(shareId)}`, {
+    method: 'DELETE',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to revoke share')
+  }
+}
+
+export async function applyWorkspaceBlueprint(
+  id: string,
+  options: {
+    apply_mode?: boolean
+    apply_dashboard?: boolean
+    apply_sidebar?: boolean
+    apply_mode_prefs?: boolean
+    apply_content?: boolean
+  } = {},
+  token?: string
+): Promise<{
+  ok: boolean
+  message: string
+  interfaceSettings: InterfaceSettings
+  appliedMode: OrbytMode
+  createdPagesCount?: number
+}> {
+  const res = await fetch(`/api/workspace/blueprints/${encodeURIComponent(id)}/apply`, {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: JSON.stringify(options),
+  })
+  const data = await res.json()
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to apply blueprint')
+  }
+  return data
+}
+
+export async function importWorkspaceBlueprint(
+  fileContent: string,
+  token?: string
+): Promise<WorkspaceBlueprint> {
+  const res = await fetch('/api/workspace/blueprints/import', {
+    method: 'POST',
+    headers: getAuthHeaders(token),
+    credentials: 'include',
+    body: fileContent,
+  })
+  const data = await res.json()
+  if (!data.ok || !data.blueprint) {
+    throw new Error(data.error || 'Failed to import blueprint')
+  }
+  return data.blueprint
+}
+
+
 

@@ -8,6 +8,7 @@ export type ActionCategory =
   | 'tool'
   | 'view'
   | 'automation'
+  | 'blueprint'
 
 export interface ActionContext {
   activeMode: OrbytMode
@@ -33,6 +34,10 @@ export interface ActionContext {
   openAutomationsView?: () => void
   openCreateRecipeModal?: () => void
   runRecipe?: (recipeId: string) => Promise<void>
+  // Phase 7 Blueprints
+  openBlueprintsView?: () => void
+  openCreateBlueprintModal?: () => void
+  applyBlueprint?: (blueprintId: string) => Promise<void>
 }
 
 export interface ActionDefinition {
@@ -344,6 +349,42 @@ export class ActionRegistry {
           ctx.openCreateRecipeModal()
         } else if (ctx.openAutomationsView) {
           ctx.openAutomationsView()
+        }
+      },
+    })
+
+    // 8. Blueprint actions (Phase 7)
+    this.register({
+      id: 'blueprint:open-view',
+      label: 'Open Workspace Blueprints',
+      description: 'Browse, manage, share, and apply interface blueprints and presets',
+      category: 'blueprint',
+      shortcut: 'Alt+B',
+      icon: '📐',
+      keywords: ['blueprint', 'template', 'layout', 'preset', 'share', 'export', 'import'],
+      run: (ctx) => {
+        ctx.closeCommandPalette()
+        if (ctx.openBlueprintsView) {
+          ctx.openBlueprintsView()
+        } else {
+          ctx.notify?.('Opening Blueprints view...', 'info')
+        }
+      },
+    })
+
+    this.register({
+      id: 'blueprint:create',
+      label: 'Capture Blueprint from Interface',
+      description: 'Save current dashboard and sidebar layout as a reusable blueprint',
+      category: 'blueprint',
+      icon: '📸',
+      keywords: ['new blueprint', 'create blueprint', 'capture template', 'save layout'],
+      run: (ctx) => {
+        ctx.closeCommandPalette()
+        if (ctx.openCreateBlueprintModal) {
+          ctx.openCreateBlueprintModal()
+        } else if (ctx.openBlueprintsView) {
+          ctx.openBlueprintsView()
         }
       },
     })
