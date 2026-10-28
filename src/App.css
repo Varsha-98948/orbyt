@@ -1161,28 +1161,46 @@
 }
 
 /* ==========================================================================
-   Modals
+   Modals & Overlays System
    ========================================================================== */
-.modal-backdrop {
+.modal-backdrop,
+.modal-overlay,
+.orbyt-modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.75);
-  backdrop-filter: blur(6px);
+  background: rgba(4, 7, 18, 0.8);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 100;
-  padding: 20px;
+  z-index: 10000;
+  padding: 24px;
+  overflow-y: auto;
+  box-sizing: border-box;
+  animation: modalFadeIn 0.15s ease-out;
 }
 
-.modal-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 14px;
+@keyframes modalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.modal-card,
+.modal-content,
+.orbyt-modal {
+  background: #0f1423;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
   width: 100%;
-  max-width: 520px;
-  padding: 28px;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+  max-width: 560px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  padding: 24px 28px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85), 0 0 1px rgba(255, 255, 255, 0.2);
+  margin: auto;
+  box-sizing: border-box;
+  animation: modalScaleIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .modal-header {
@@ -1190,20 +1208,42 @@
   justify-content: space-between;
   align-items: center;
   margin-bottom: 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.modal-header h2,
 .modal-header h3 {
   margin: 0;
   font-size: 18px;
+  font-weight: 700;
   color: var(--text-main);
+  letter-spacing: -0.3px;
 }
 
-.modal-close {
-  background: transparent;
-  border: none;
-  color: var(--text-dim);
-  font-size: 16px;
+.modal-close,
+.modal-close-btn,
+.close-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-muted);
+  font-size: 14px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.modal-close:hover,
+.modal-close-btn:hover,
+.close-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: var(--text-main);
+  border-color: rgba(255, 255, 255, 0.25);
 }
 
 .modal-form {
@@ -1289,6 +1329,169 @@
   border-radius: 8px;
   font-size: 13px;
   margin-bottom: 14px;
+}
+
+/* ==========================================================================
+   Generic Button System (.btn)
+   ========================================================================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  border: 1px solid transparent;
+  padding: 8px 14px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-sm {
+  font-size: 12px;
+  padding: 6px 11px;
+}
+
+.btn-xs {
+  font-size: 11px;
+  padding: 4px 9px;
+  border-radius: 6px;
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: var(--text-muted);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-main);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: var(--text-muted);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-main);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.btn-primary {
+  background: var(--neon-green);
+  border-color: var(--neon-green);
+  color: #080a0f;
+  font-weight: 600;
+}
+
+.btn-primary:hover:not(:disabled) {
+  opacity: 0.9;
+  transform: translateY(-1px);
+}
+
+.btn-danger {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+/* Generic input base */
+.input {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.input:focus {
+  border-color: var(--neon-green);
+}
+
+/* Modal shared layout helpers */
+.header-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.modal-icon {
+  font-size: 24px;
+  line-height: 1;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.modal-subtitle {
+  margin: 3px 0 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 24px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.01);
+  border-radius: 0 0 16px 16px;
+  flex-shrink: 0;
+}
+
+.footer-tip {
+  font-size: 12px;
+  color: var(--text-dim);
+  flex: 1;
+}
+
+.text-danger {
+  color: #fca5a5;
+}
+
+.spinner-lg {
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+  border: 3px solid rgba(255, 255, 255, 0.1);
+  border-top-color: var(--neon-green);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 
 /* ==========================================================================
@@ -1503,51 +1706,130 @@
 }
 
 /* ==========================================================================
-   Responsive Breakpoints
+   Responsive Architecture & Mobile Navigation
    ========================================================================== */
+.mobile-nav-toggle-btn {
+  display: none;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text-main);
+  font-size: 16px;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+
+.mobile-nav-toggle-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--neon-green);
+}
+
+.mobile-sidebar-backdrop {
+  display: none;
+}
+
 @media (max-width: 900px) {
+  .mobile-nav-toggle-btn {
+    display: inline-flex;
+  }
+
+  .mobile-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    z-index: 998;
+  }
+
   .orbyt-sidebar {
-    width: 200px;
+    position: fixed !important;
+    top: 60px !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    width: 280px !important;
+    z-index: 999 !important;
+    transform: translateX(-100%);
+    transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow: 8px 0 32px rgba(0, 0, 0, 0.75);
+    background: #0d101a !important;
   }
-  .stats-grid {
-    grid-template-columns: 1fr;
+
+  .orbyt-sidebar.mobile-open {
+    transform: translateX(0);
   }
-  .settings-grid {
-    grid-template-columns: 1fr;
+
+  .orbyt-content {
+    padding: 16px;
+    width: 100%;
+    min-width: 0;
   }
+
+  .stats-grid,
+  .settings-grid,
   .feature-preview-grid {
     grid-template-columns: 1fr;
   }
 }
 
 @media (max-width: 768px) {
-  .orbyt-shell {
-    height: auto;
-    max-height: none;
-    overflow: visible;
-  }
   .orbyt-header {
-    padding: 0 16px;
+    padding: 0 12px;
+    gap: 8px;
   }
-  .orbyt-body {
-    flex-direction: column;
-    overflow: visible;
-    height: auto;
+
+  .workspace-badge {
+    display: none;
   }
-  .orbyt-sidebar {
-    width: 100%;
-    height: auto;
-    overflow: visible;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-  }
-  .orbyt-content {
-    padding: 20px 16px;
-    height: auto;
-    overflow: visible;
-  }
+
   .mode-selector-bar {
     overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    max-width: 240px;
+    flex-shrink: 1;
+  }
+
+  .mode-selector-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mode-btn {
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+
+  .header-shortcut-kbd {
+    display: none;
+  }
+
+  .assistant-btn-label,
+  .analytics-btn-label,
+  .search-btn-label,
+  .quick-add-text {
+    display: none;
+  }
+
+  .quick-search-trigger-btn {
+    padding: 6px 10px;
+  }
+
+  .quick-add-btn {
+    padding: 6px 10px;
+  }
+
+  .quick-assistant-trigger-btn {
+    padding: 6px 10px;
+  }
+
+  .quick-analytics-trigger-btn {
+    padding: 6px 10px;
   }
 }
 
@@ -1780,8 +2062,294 @@
 }
 
 /* ==========================================================================
-   Page Viewer & Breadcrumb Navigation
+   Page Viewer, Breadcrumbs & Contextual Sidepanel
    ========================================================================== */
+.page-detail-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.detail-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  flex-wrap: wrap;
+}
+
+.detail-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.detail-pin-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.detail-pin-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-main);
+}
+
+.detail-pin-btn.pinned {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
+}
+
+.detail-mode-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-main);
+}
+
+.btn-toolbar-history,
+.btn-toolbar-context {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.btn-toolbar-history:hover,
+.btn-toolbar-context:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.btn-toolbar-context.active {
+  background: rgba(139, 92, 246, 0.2);
+  border-color: #8b5cf6;
+  color: #c4b5fd;
+  box-shadow: 0 0 10px rgba(139, 92, 246, 0.2);
+}
+
+.detail-delete-btn {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  color: #f87171;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+
+.detail-delete-btn:hover {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
+/* Page Workspace Split: Central Editor + Context Sidepanel */
+.page-workspace-split {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  width: 100%;
+  position: relative;
+}
+
+.page-workspace-split .page-document-card {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Contextual Side Panel */
+.page-context-sidepanel {
+  width: 380px;
+  flex-shrink: 0;
+  background: #0f1422;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 76px;
+  max-height: calc(100vh - 100px);
+  animation: fadeIn 0.18s ease-out;
+}
+
+.context-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.context-panel-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.context-tab-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.context-tab-btn:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.context-tab-btn.active {
+  color: #ffffff;
+  background: rgba(139, 92, 246, 0.25);
+  box-shadow: 0 0 8px rgba(139, 92, 246, 0.2);
+}
+
+.context-panel-close-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  font-size: 14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.context-panel-close-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-main);
+}
+
+.context-panel-body {
+  padding: 16px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.page-context-peek-bar {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px dashed var(--border);
+  text-align: center;
+}
+
+.btn-peek-context {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 18px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: all 0.15s ease;
+}
+
+.btn-peek-context:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: var(--text-main);
+}
+
+/* Page Attributes Panel inside Sidepanel */
+.page-attributes-panel-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.page-attributes-panel-side h4 {
+  margin: 0 0 4px 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.page-attributes-panel-side .attr-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.page-attributes-panel-side .attr-group label,
+.page-attributes-panel-side .attr-group .attr-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.page-attributes-panel-side .attr-group .attr-value {
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.page-attributes-panel-side .attr-select {
+  width: 100%;
+}
+
+.attr-actions-group {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 1080px) {
+  .page-workspace-split {
+    flex-direction: column;
+  }
+  .page-context-sidepanel {
+    width: 100%;
+    position: static;
+    max-height: none;
+  }
+}
+
 .breadcrumb-nav {
   display: flex;
   align-items: center;
@@ -3453,7 +4021,7 @@
 
 /* Sidebar Customizer Modal */
 .sidebar-customizer-card {
-  max-width: 520px;
+  max-width: 620px;
   width: 100%;
 }
 
@@ -7120,4 +7688,151 @@ input:checked + .slider:before {
     border-bottom: 1px solid rgba(255, 255, 255, 0.07);
   }
 }
+
+/* ============================================================================
+   MISSING STATE CLASSES — ANALYTICS & REVISIONS MODALS
+   ============================================================================ */
+
+/* Analytics loading / error / empty states */
+.analytics-loading-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 60px 24px;
+  color: #94a3b8;
+  font-size: 14px;
+}
+
+.analytics-error-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.analytics-empty-state {
+  padding: 48px 24px;
+  text-align: center;
+  color: #64748b;
+  font-size: 14px;
+}
+
+/* Revisions empty states */
+.revisions-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 48px 24px;
+  text-align: center;
+  color: #64748b;
+}
+
+.revisions-empty-state p {
+  font-size: 14px;
+  margin: 0;
+}
+
+/* preview-blocks loading */
+.preview-loading-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 24px;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.preview-empty-state {
+  padding: 32px;
+  text-align: center;
+  color: #64748b;
+  font-size: 13px;
+}
+
+/* ============================================================================
+   MODAL OVERRIDE: analytics/revisions — wider, no base padding, internal scroll
+   ============================================================================ */
+.orbyt-modal.analytics-modal-content,
+.orbyt-modal.revisions-modal-content {
+  max-width: none;          /* Width controlled by component-specific classes  */
+  padding: 0;               /* Internal sections manage their own padding      */
+  overflow-y: hidden;       /* Child panels scroll independently               */
+}
+
+/* Scoped header padding for wide modals */
+.analytics-modal-content .modal-header,
+.revisions-modal-content .modal-header {
+  padding: 18px 24px 14px;
+}
+
+
+/* ============================================================================
+   DETAIL TOOLBAR — polish & accessibility
+   ============================================================================ */
+
+/* Ensure the detail toolbar buttons have consistent icon+label gap */
+.btn-toolbar-history span,
+.btn-toolbar-context span,
+.detail-pin-btn span,
+.detail-delete-btn span {
+  flex-shrink: 0;
+}
+
+/* Page context peek bar — subtle pulse to draw attention */
+.page-context-peek-bar {
+  animation: fadeIn 0.3s ease-out;
+}
+
+/* ============================================================================
+   SIDEBAR & NAV POLISH
+   ============================================================================ */
+
+/* Sidebar customize button */
+.sidebar-customize-toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px dashed rgba(255, 255, 255, 0.12);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.sidebar-customize-toggle-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: var(--text-main);
+}
+
+/* ============================================================================
+   GLOBAL ANIMATION UTILITIES
+   ============================================================================ */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ==========================================================================
+   SETTINGS VIEW POLISH (code-font and status-online defined above at line ~736)
+   ========================================================================== */
+
+
 

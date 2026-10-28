@@ -137,6 +137,11 @@ export default function App() {
   const [showRevisionsModal, setShowRevisionsModal] = useState(false)
   const [revisionsVersion, setRevisionsVersion] = useState(0)
 
+  // Mobile navigation and Context side panel state
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false)
+  const [showContextPanel, setShowContextPanel] = useState(false)
+  const [contextPanelTab, setContextPanelTab] = useState<'backlinks' | 'resources' | 'details'>('backlinks')
+
   // Initialize and verify session on load
   const loadSession = useCallback(async (tokenOverride?: string) => {
     setSessionLoading(true)
@@ -832,7 +837,8 @@ export default function App() {
         if (selectedPage) setShowRevisionsModal(true)
       },
       openBacklinksDrawer: () => {
-        // Displayed directly below block editor on page view
+        setShowContextPanel(true)
+        setContextPanelTab('backlinks')
       },
     }),
     [
@@ -909,6 +915,30 @@ export default function App() {
   // Phase 5: Global Keyboard Shortcuts (Ctrl+K, Cmd+K, Alt+N, Alt+H, Alt+D, Alt+T, Alt+A, Alt+B, Alt+1-4)
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      // 0. Escape: Close modals, drawers, and overlays even when inputs are focused
+      if (e.key === 'Escape') {
+        if (showNewPageModal) {
+          setShowNewPageModal(false)
+          return
+        }
+        if (showNewDeadlineModal) {
+          setShowNewDeadlineModal(false)
+          return
+        }
+        if (showSidebarCustomizer) {
+          setShowSidebarCustomizer(false)
+          return
+        }
+        if (showContextPanel) {
+          setShowContextPanel(false)
+          return
+        }
+        if (isMobileSidebarOpen) {
+          setIsMobileSidebarOpen(false)
+          return
+        }
+      }
+
       // 1. Ctrl+K or Cmd+K: Always toggle Command Palette
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -1018,8 +1048,15 @@ export default function App() {
     }
 
     window.addEventListener('keydown', handleGlobalKeyDown)
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown)
-  }, [actionContext, selectedPage])
+  }, [
+    actionContext,
+    selectedPage,
+    showNewPageModal,
+    showNewDeadlineModal,
+    showSidebarCustomizer,
+    showContextPanel,
+    isMobileSidebarOpen,
+  ])
 
   // Calculate breadcrumbs for currently selected page
   const breadcrumbTrail = useMemo(() => {
@@ -1135,29 +1172,55 @@ export default function App() {
         activeSection={activeSection}
         workspaceName={workspace?.name}
         userName={user.name}
-        onSelectMode={(mode) => actionRegistry.execute(`mode:switch-${mode.toLowerCase()}`, actionContext)}
+        isMobileSidebarOpen={isMobileSidebarOpen}
+        onToggleMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
+        onSelectMode={(mode) => {
+          setIsMobileSidebarOpen(false)
+          actionRegistry.execute(`mode:switch-${mode.toLowerCase()}`, actionContext)
+        }}
         onGoHome={() => {
+          setIsMobileSidebarOpen(false)
           setActiveSection('home')
           setSelectedPage(null)
         }}
         onOpenSettings={() => {
+          setIsMobileSidebarOpen(false)
           setActiveSection('settings')
           setSelectedPage(null)
         }}
         onOpenAssistant={(autoListen) => {
+          setIsMobileSidebarOpen(false)
           setAssistantInitialPrompt('')
           setAssistantAutoListen(!!autoListen)
           setShowAssistantModal(true)
         }}
-        onOpenAnalytics={() => setShowAnalyticsModal(true)}
-        onOpenSearch={() => actionRegistry.execute('nav:search-pages', actionContext)}
-        onNewPage={() => actionRegistry.execute('page:create', actionContext)}
+        onOpenAnalytics={() => {
+          setIsMobileSidebarOpen(false)
+          setShowAnalyticsModal(true)
+        }}
+        onOpenSearch={() => {
+          setIsMobileSidebarOpen(false)
+          actionRegistry.execute('nav:search-pages', actionContext)
+        }}
+        onNewPage={() => {
+          setIsMobileSidebarOpen(false)
+          actionRegistry.execute('page:create', actionContext)
+        }}
       />
 
       {/* Main Body */}
       <div className="orbyt-body">
+        {/* Mobile Sidebar Backdrop */}
+        {isMobileSidebarOpen && (
+          <div
+            className="mobile-sidebar-backdrop"
+            onClick={() => setIsMobileSidebarOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+
         {/* Dynamic Customizable Sidebar */}
-        <aside className="orbyt-sidebar">
+        <aside className={`orbyt-sidebar ${isMobileSidebarOpen ? 'mobile-open' : ''}`}>
           <nav className="sidebar-nav dynamic-sidebar-flow">
             {sidebarSections.map((section) => {
               if (!section.visible) return null
@@ -1169,6 +1232,7 @@ export default function App() {
                     type="button"
                     className={`nav-item ${activeSection === 'home' && !selectedPage ? 'active' : ''}`}
                     onClick={() => {
+                      setIsMobileSidebarOpen(false)
                       setActiveSection('home')
                       setSelectedPage(null)
                     }}
@@ -1186,6 +1250,7 @@ export default function App() {
                     type="button"
                     className={`nav-item ${activeSection === 'pages' && !selectedPage ? 'active' : ''}`}
                     onClick={() => {
+                      setIsMobileSidebarOpen(false)
                       setActiveSection('pages')
                       setSelectedPage(null)
                     }}
@@ -1209,7 +1274,10 @@ export default function App() {
                         <div
                           key={page.id}
                           className={`sidebar-pinned-chip ${selectedPage?.id === page.id ? 'active' : ''}`}
-                          onClick={() => handleSelectPageWithModeSync(page)}
+                          onClick={() => {
+                            setIsMobileSidebarOpen(false)
+                            handleSelectPageWithModeSync(page)
+                          }}
                         >
                           <span className="chip-icon">{page.icon}</span>
                           <span className="chip-label">{page.title}</span>
@@ -1232,6 +1300,7 @@ export default function App() {
                         type="button"
                         className="sidebar-add-page-btn"
                         onClick={() => {
+                          setIsMobileSidebarOpen(false)
                           setNewPageParentId(null)
                           setShowNewPageModal(true)
                         }}
@@ -1251,6 +1320,7 @@ export default function App() {
                             type="button"
                             className="sidebar-empty-create-btn"
                             onClick={() => {
+                              setIsMobileSidebarOpen(false)
                               setNewPageParentId(null)
                               setShowNewPageModal(true)
                             }}
@@ -1262,7 +1332,10 @@ export default function App() {
                         <PageTreeView
                           pages={modeFilteredPages}
                           selectedPageId={selectedPage?.id}
-                          onSelectPage={(p) => handleSelectPageWithModeSync(p)}
+                          onSelectPage={(p) => {
+                            setIsMobileSidebarOpen(false)
+                            handleSelectPageWithModeSync(p)
+                          }}
                           onAddSubPage={(parent, e) => handleOpenAddSubPage(parent, e)}
                           onDeletePage={(id, e) => handleDeletePage(id, e)}
                           expandedIds={expandedPageIds}
@@ -1281,6 +1354,7 @@ export default function App() {
                     type="button"
                     className={`nav-item ${activeSection === 'automations' && !selectedPage ? 'active' : ''}`}
                     onClick={() => {
+                      setIsMobileSidebarOpen(false)
                       setActiveSection('automations')
                       setSelectedPage(null)
                     }}
@@ -1299,6 +1373,7 @@ export default function App() {
                     type="button"
                     className={`nav-item ${activeSection === 'blueprints' && !selectedPage ? 'active' : ''}`}
                     onClick={() => {
+                      setIsMobileSidebarOpen(false)
                       setActiveSection('blueprints')
                       setSelectedPage(null)
                     }}
@@ -1316,7 +1391,10 @@ export default function App() {
                     key="nav_analytics"
                     type="button"
                     className="nav-item"
-                    onClick={() => setShowAnalyticsModal(true)}
+                    onClick={() => {
+                      setIsMobileSidebarOpen(false)
+                      setShowAnalyticsModal(true)
+                    }}
                   >
                     <span className="nav-icon">📊</span>
                     <span>Analytics</span>
@@ -1331,6 +1409,7 @@ export default function App() {
                     type="button"
                     className={`nav-item ${activeSection === 'settings' && !selectedPage ? 'active' : ''}`}
                     onClick={() => {
+                      setIsMobileSidebarOpen(false)
                       setActiveSection('settings')
                       setSelectedPage(null)
                     }}
@@ -1381,9 +1460,9 @@ export default function App() {
             <div className="home-dashboard">
               <div className="welcome-banner">
                 <div className="welcome-text">
-                  <h1>Welcome to Orbyt, {user.name} 👋</h1>
+                  <h1>Welcome back, {user.name} 👋</h1>
                   <p>
-                    Phase 4 Modes active. Seamlessly organize deep work across Work, Personal, Study, and Projects.
+                    Your intelligent workspace — organize pages, tasks, automations, and AI-powered workflows across all modes.
                   </p>
                 </div>
                 <button
@@ -1555,145 +1634,246 @@ export default function App() {
                     className={`detail-pin-btn ${selectedPage.pinned ? 'pinned' : ''}`}
                     onClick={() => handleTogglePin(selectedPage.id, selectedPage.pinned)}
                     title={selectedPage.pinned ? 'Unpin this page' : 'Pin to dashboard and sidebar'}
+                    aria-label={selectedPage.pinned ? 'Unpin page' : 'Pin page'}
                   >
-                    📌 {selectedPage.pinned ? 'Pinned' : 'Pin Page'}
+                    📌 {selectedPage.pinned ? 'Pinned' : 'Pin'}
                   </button>
 
-                  <span className="detail-mode-badge">{selectedPage.mode}</span>
+                  <span className="detail-mode-badge" style={{ borderColor: currentModeInfo.color }}>
+                    {selectedPage.mode}
+                  </span>
+
+                  <button
+                    type="button"
+                    className="btn-toolbar-history"
+                    onClick={() => setShowRevisionsModal(true)}
+                    title="Inspect point-in-time snapshots and restore past versions (Ctrl+Shift+H)"
+                    aria-label="Page revision history"
+                  >
+                    <span>⏱️</span> History
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`btn-toolbar-context ${showContextPanel ? 'active' : ''}`}
+                    onClick={() => setShowContextPanel((prev) => !prev)}
+                    title="Toggle backlinks, page details, and resource links"
+                    aria-label="Toggle contextual panel"
+                  >
+                    <span>🔗</span> Context & Backlinks
+                  </button>
+
                   <button
                     type="button"
                     className="detail-delete-btn"
                     onClick={() => handleDeletePage(selectedPage.id)}
                     title="Delete this page and its nested sub-pages"
+                    aria-label="Delete this page"
                   >
-                    Delete Page
+                    <span>🗑️</span> Delete
                   </button>
                 </div>
               </div>
 
-              {/* Page Document Container */}
-              <div className="page-document-card">
-                {/* Page Title & Metadata Strip */}
-                <div className="page-header-strip">
-                  {/* Icon Picker */}
-                  <div className="icon-selector-wrap">
-                    <select
-                      className="icon-dropdown"
-                      value={selectedPage.icon}
-                      onChange={(e) => handlePageIconChange(e.target.value)}
-                      title="Change page icon"
-                    >
-                      {AVAILABLE_ICONS.map((ic) => (
-                        <option key={ic} value={ic}>
-                          {ic}
-                        </option>
-                      ))}
-                    </select>
+              {/* Page Workspace Split: Central Editor + Context Sidepanel */}
+              <div className="page-workspace-split">
+                {/* Central Page Document Card */}
+                <div className="page-document-card">
+                  {/* Page Title & Icon Strip */}
+                  <div className="page-header-strip">
+                    <div className="icon-selector-wrap">
+                      <select
+                        className="icon-dropdown"
+                        value={selectedPage.icon}
+                        onChange={(e) => handlePageIconChange(e.target.value)}
+                        title="Change page icon"
+                        aria-label="Change page icon"
+                      >
+                        {AVAILABLE_ICONS.map((ic) => (
+                          <option key={ic} value={ic}>
+                            {ic}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <input
+                      type="text"
+                      className="page-hero-title-input"
+                      value={pageTitleDraft}
+                      onChange={(e) => handlePageTitleChange(e.target.value)}
+                      placeholder="Untitled Page..."
+                      aria-label="Page Title"
+                    />
                   </div>
 
-                  {/* Large In-place Editable Title */}
-                  <input
-                    type="text"
-                    className="page-hero-title-input"
-                    value={pageTitleDraft}
-                    onChange={(e) => handlePageTitleChange(e.target.value)}
-                    placeholder="Untitled Page..."
-                  />
-                </div>
-
-                {/* Page Nesting & Attributes Panel */}
-                <div className="page-attributes-panel">
-                  <div className="attribute-item">
-                    <span className="attr-label">Parent Page:</span>
-                    <select
-                      className="attr-select"
-                      value={selectedPage.parent_page_id || ''}
-                      onChange={(e) => {
-                        const val = e.target.value
-                        handlePageParentChange(val ? val : null)
-                      }}
-                      title="Nesting location in hierarchy"
-                    >
-                      <option value="">(None - Top Level Root)</option>
-                      {candidateParents.map((cand) => (
-                        <option key={cand.id} value={cand.id}>
-                          {cand.icon} {cand.title} ({cand.mode})
-                        </option>
-                      ))}
-                    </select>
+                  {/* Content Engine: Practical Block Editor */}
+                  <div className="block-editor-mount">
+                    <BlockEditor
+                      key={`${selectedPage.id}-${revisionsVersion}`}
+                      pageId={selectedPage.id}
+                      pageTitle={selectedPage.title}
+                      sessionToken={sessionToken || undefined}
+                      accentColor={currentModeInfo.color}
+                    />
                   </div>
 
-                  <div className="attribute-item">
-                    <span className="attr-label">Mode:</span>
-                    <select
-                      className="attr-select"
-                      value={selectedPage.mode}
-                      onChange={(e) => handlePageModeChange(e.target.value as OrbytMode)}
-                    >
-                      {MODES.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.icon} {m.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="attribute-item meta-dates">
-                    <span>Created: {new Date(selectedPage.created_at).toLocaleDateString()}</span>
-                  </div>
-
-                  <div className="attribute-item">
-                    <button
-                      type="button"
-                      className="btn-page-revisions-trigger"
-                      onClick={() => setShowRevisionsModal(true)}
-                      title="Inspect point-in-time snapshots and restore past versions (Ctrl+Shift+H)"
-                    >
-                      <span>⏱️</span> History
-                    </button>
-                  </div>
+                  {/* Quick Context Footer Toggle when panel is closed */}
+                  {!showContextPanel && (
+                    <div className="page-context-peek-bar">
+                      <button
+                        type="button"
+                        className="btn-peek-context"
+                        onClick={() => {
+                          setShowContextPanel(true)
+                          setContextPanelTab('backlinks')
+                        }}
+                      >
+                        <span>🔗</span> View Linked References & Page Details
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {/* Content Engine: Practical Block Editor */}
-                <div className="block-editor-mount">
-                  <BlockEditor
-                    key={`${selectedPage.id}-${revisionsVersion}`}
-                    pageId={selectedPage.id}
-                    pageTitle={selectedPage.title}
-                    sessionToken={sessionToken || undefined}
-                    accentColor={currentModeInfo.color}
-                  />
-                </div>
+                {/* Contextual Side Panel / Drawer */}
+                {showContextPanel && (
+                  <aside className="page-context-sidepanel" aria-label="Page Context & Backlinks">
+                    <div className="context-panel-header">
+                      <div className="context-panel-tabs">
+                        <button
+                          type="button"
+                          className={`context-tab-btn ${contextPanelTab === 'backlinks' ? 'active' : ''}`}
+                          onClick={() => setContextPanelTab('backlinks')}
+                          title="Cross-Page Knowledge Graph & Backlinks"
+                        >
+                          🔗 Backlinks
+                        </button>
+                        <button
+                          type="button"
+                          className={`context-tab-btn ${contextPanelTab === 'resources' ? 'active' : ''}`}
+                          onClick={() => setContextPanelTab('resources')}
+                          title="Attached Resource Links"
+                        >
+                          📎 Resources
+                        </button>
+                        <button
+                          type="button"
+                          className={`context-tab-btn ${contextPanelTab === 'details' ? 'active' : ''}`}
+                          onClick={() => setContextPanelTab('details')}
+                          title="Page Nesting & Attributes"
+                        >
+                          ℹ️ Details
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="context-panel-close-btn"
+                        onClick={() => setShowContextPanel(false)}
+                        title="Close Context Panel (Esc)"
+                        aria-label="Close Context Panel"
+                      >
+                        ✕
+                      </button>
+                    </div>
 
-                {/* Attached Resource Links */}
-                <div className="resource-links-mount">
-                  <ResourceLinks
-                    key={selectedPage.id}
-                    pageId={selectedPage.id}
-                    sessionToken={sessionToken || undefined}
-                    accentColor={currentModeInfo.color}
-                  />
-                </div>
+                    <div className="context-panel-body">
+                      {contextPanelTab === 'backlinks' && (
+                        <div className="context-tab-content">
+                          <PageBacklinks
+                            key={`backlinks-${selectedPage.id}`}
+                            pageId={selectedPage.id}
+                            pageTitle={selectedPage.title}
+                            sessionToken={sessionToken || undefined}
+                            accentColor={currentModeInfo.color}
+                            onNavigateToPage={(targetPageId, targetMode) => {
+                              if (targetMode !== activeMode) {
+                                handleModeSwitch(targetMode)
+                              }
+                              const target = pages.find((p) => p.id === targetPageId)
+                              if (target) {
+                                setSelectedPage(target)
+                              }
+                            }}
+                          />
+                        </div>
+                      )}
 
-                {/* Cross-Page Knowledge Graph & Backlinks (Phase 9) */}
-                <div className="page-backlinks-mount">
-                  <PageBacklinks
-                    key={`backlinks-${selectedPage.id}`}
-                    pageId={selectedPage.id}
-                    pageTitle={selectedPage.title}
-                    sessionToken={sessionToken || undefined}
-                    accentColor={currentModeInfo.color}
-                    onNavigateToPage={(targetPageId, targetMode) => {
-                      if (targetMode !== activeMode) {
-                        handleModeSwitch(targetMode)
-                      }
-                      const target = pages.find((p) => p.id === targetPageId)
-                      if (target) {
-                        setSelectedPage(target)
-                      }
-                    }}
-                  />
-                </div>
+                      {contextPanelTab === 'resources' && (
+                        <div className="context-tab-content">
+                          <ResourceLinks
+                            key={selectedPage.id}
+                            pageId={selectedPage.id}
+                            sessionToken={sessionToken || undefined}
+                            accentColor={currentModeInfo.color}
+                          />
+                        </div>
+                      )}
+
+                      {contextPanelTab === 'details' && (
+                        <div className="context-tab-content page-attributes-panel-side">
+                          <h4>Page Details & Nesting</h4>
+
+                          <div className="attr-group">
+                            <label htmlFor="attr-parent-page">Parent Page:</label>
+                            <select
+                              id="attr-parent-page"
+                              className="attr-select"
+                              value={selectedPage.parent_page_id || ''}
+                              onChange={(e) => {
+                                const val = e.target.value
+                                handlePageParentChange(val ? val : null)
+                              }}
+                              title="Nesting location in hierarchy"
+                            >
+                              <option value="">(None - Top Level Root)</option>
+                              {candidateParents.map((cand) => (
+                                <option key={cand.id} value={cand.id}>
+                                  {cand.icon} {cand.title} ({cand.mode})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="attr-group">
+                            <label htmlFor="attr-page-mode">Mode:</label>
+                            <select
+                              id="attr-page-mode"
+                              className="attr-select"
+                              value={selectedPage.mode}
+                              onChange={(e) => handlePageModeChange(e.target.value as OrbytMode)}
+                            >
+                              {MODES.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.icon} {m.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="attr-group">
+                            <span className="attr-label">Created Date:</span>
+                            <span className="attr-value">{new Date(selectedPage.created_at).toLocaleDateString()}</span>
+                          </div>
+
+                          <div className="attr-group">
+                            <span className="attr-label">Status:</span>
+                            <span className="attr-value">{selectedPage.pinned ? '📌 Pinned to shortcuts' : 'Standard page'}</span>
+                          </div>
+
+                          <div className="attr-actions-group">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setShowRevisionsModal(true)}
+                            >
+                              ⏱️ Open Revision History
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </aside>
+                )}
               </div>
             </div>
           )}

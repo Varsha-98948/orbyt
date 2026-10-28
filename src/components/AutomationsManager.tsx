@@ -135,6 +135,22 @@ export function AutomationsManager({
   const [builderError, setBuilderError] = useState<string | null>(null)
   const [savingRecipe, setSavingRecipe] = useState(false)
 
+  // Close builder or execution result modal on Escape key
+  useEffect(() => {
+    if (!showBuilder && !latestRunResult) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (latestRunResult) {
+          setLatestRunResult(null)
+        } else if (showBuilder) {
+          setShowBuilder(false)
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [showBuilder, latestRunResult])
+
   // Load recipes and execution history
   const loadAutomations = useCallback(async () => {
     setLoading(true)

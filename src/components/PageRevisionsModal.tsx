@@ -63,6 +63,18 @@ export function PageRevisionsModal({
     }
   }, [isOpen, loadRevisions])
 
+  // Close on Escape key
+  useEffect(() => {
+    if (!isOpen) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen, onClose])
+
   // Load detailed blocks when a revision is selected
   useEffect(() => {
     if (!selectedRevId || !isOpen) return

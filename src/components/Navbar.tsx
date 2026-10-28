@@ -5,6 +5,8 @@ export interface NavbarProps {
   activeSection: string
   workspaceName?: string
   userName: string
+  isMobileSidebarOpen?: boolean
+  onToggleMobileSidebar?: () => void
   onSelectMode: (mode: OrbytMode) => void
   onGoHome: () => void
   onOpenSettings: () => void
@@ -26,6 +28,8 @@ export function Navbar({
   activeSection,
   workspaceName,
   userName,
+  isMobileSidebarOpen,
+  onToggleMobileSidebar,
   onSelectMode,
   onGoHome,
   onOpenSettings,
@@ -37,46 +41,62 @@ export function Navbar({
   return (
     <header className="orbyt-header">
       <div className="header-left">
+        {onToggleMobileSidebar && (
+          <button
+            type="button"
+            className="mobile-nav-toggle-btn"
+            onClick={onToggleMobileSidebar}
+            aria-label={isMobileSidebarOpen ? 'Close navigation sidebar' : 'Open navigation sidebar'}
+            title="Toggle navigation sidebar"
+          >
+            {isMobileSidebarOpen ? '✕' : '☰'}
+          </button>
+        )}
+
         <button
           type="button"
           className="orbyt-brand orbyt-brand-btn"
           onClick={onGoHome}
           title="Go to Home Dashboard"
+          aria-label="Orbyt Home Dashboard"
         >
-          <div className="mini-orbit">
+          <div className="mini-orbit" aria-hidden="true">
             <span className="mini-planet" />
           </div>
           <span className="brand-name">Orbyt</span>
-          <span className="phase-pill">Phase 5: Command System</span>
         </button>
 
-        <div className="workspace-badge" title="Persistent user workspace in Neon Postgres">
-          <span className="ws-dot" />
+        <div className="workspace-badge" title={`Connected workspace: ${workspaceName || 'Personal Workspace'}`}>
+          <span className="ws-dot" aria-hidden="true" />
           <span className="ws-name">{workspaceName || 'Personal Workspace'}</span>
         </div>
       </div>
 
       {/* Mode Selector */}
-      <div className="mode-selector-bar">
-        {MODES.map((mode, idx) => (
-          <button
-            key={mode.id}
-            type="button"
-            className={`mode-btn ${activeMode === mode.id ? 'active' : ''}`}
-            style={{
-              borderColor: activeMode === mode.id ? mode.color : 'transparent',
-            }}
-            onClick={() => onSelectMode(mode.id)}
-            title={`${mode.description} (Alt+${idx + 1})`}
-          >
-            <span className="mode-icon">{mode.icon}</span>
-            <span className="mode-label">{mode.label}</span>
-            {activeMode === mode.id && (
-              <span className="active-mode-indicator" style={{ backgroundColor: mode.color }} />
-            )}
-          </button>
-        ))}
-      </div>
+      <nav className="mode-selector-bar" aria-label="Workspace Modes">
+        {MODES.map((mode, idx) => {
+          const isActive = activeMode === mode.id
+          return (
+            <button
+              key={mode.id}
+              type="button"
+              className={`mode-btn ${isActive ? 'active' : ''}`}
+              style={{
+                borderColor: isActive ? mode.color : 'transparent',
+              }}
+              onClick={() => onSelectMode(mode.id)}
+              title={`${mode.label} Mode — ${mode.description} (Alt+${idx + 1})`}
+              aria-pressed={isActive}
+            >
+              <span className="mode-icon" aria-hidden="true">{mode.icon}</span>
+              <span className="mode-label">{mode.label}</span>
+              {isActive && (
+                <span className="active-mode-indicator" style={{ backgroundColor: mode.color }} aria-hidden="true" />
+              )}
+            </button>
+          )
+        })}
+      </nav>
 
       <div className="header-right">
         <button
@@ -84,8 +104,9 @@ export function Navbar({
           className="quick-assistant-trigger-btn"
           onClick={() => onOpenAssistant(false)}
           title="Ask Orbyt with Natural Language or Voice (Alt+L)"
+          aria-label="Ask Orbyt AI Assistant"
         >
-          <span>✨</span>
+          <span aria-hidden="true">✨</span>
           <span className="assistant-btn-label">Ask Orbyt</span>
           <span
             className="assistant-header-mic-chip"
@@ -94,10 +115,13 @@ export function Navbar({
               onOpenAssistant(true)
             }}
             title="Speak a voice command with microphone"
+            aria-label="Voice command with microphone"
+            role="button"
+            tabIndex={0}
           >
             🎙️
           </span>
-          <kbd>Alt+L</kbd>
+          <kbd className="header-shortcut-kbd">Alt+L</kbd>
         </button>
 
         {onOpenAnalytics && (
@@ -106,8 +130,9 @@ export function Navbar({
             className="quick-analytics-trigger-btn"
             onClick={onOpenAnalytics}
             title="Workspace Analytics & Velocity (Ctrl+Shift+A)"
+            aria-label="Workspace Analytics & Velocity"
           >
-            <span>📊</span>
+            <span aria-hidden="true">📊</span>
             <span className="analytics-btn-label">Analytics</span>
           </button>
         )}
@@ -117,10 +142,11 @@ export function Navbar({
           className="quick-search-trigger-btn"
           onClick={onOpenSearch}
           title="Search workspace or run commands (Ctrl+K)"
+          aria-label="Search workspace or run commands"
         >
-          <span>🔍</span>
-          <span>Search or jump to...</span>
-          <kbd>Ctrl+K</kbd>
+          <span aria-hidden="true">🔍</span>
+          <span className="search-btn-label">Search workspace...</span>
+          <kbd className="header-shortcut-kbd">Ctrl+K</kbd>
         </button>
 
         <button
@@ -128,8 +154,10 @@ export function Navbar({
           className="quick-add-btn"
           onClick={onNewPage}
           title="Create page in active mode (Alt+N)"
+          aria-label="Create new page in active mode"
         >
-          + New Page
+          <span className="quick-add-plus" aria-hidden="true">+</span>
+          <span className="quick-add-text">New Page</span>
         </button>
 
         <div className="user-profile-menu">
@@ -137,9 +165,10 @@ export function Navbar({
             type="button"
             className={`user-profile-btn ${activeSection === 'settings' ? 'active' : ''}`}
             onClick={onOpenSettings}
-            title="Settings & Account"
+            title={`Account Settings (${userName})`}
+            aria-label="Account & Settings"
           >
-            <span className="user-avatar">{userName.charAt(0).toUpperCase()}</span>
+            <span className="user-avatar" aria-hidden="true">{userName.charAt(0).toUpperCase()}</span>
           </button>
         </div>
       </div>

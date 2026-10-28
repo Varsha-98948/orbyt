@@ -163,6 +163,24 @@ export function BlueprintsManager({
   const [sharingLoading, setSharingLoading] = useState(false)
   const [shareError, setShareError] = useState<string | null>(null)
 
+  // Close modals on Escape key
+  useEffect(() => {
+    if (!previewBlueprint && !sharingBlueprint && !showBuilderModal) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (sharingBlueprint) {
+          setSharingBlueprint(null)
+        } else if (previewBlueprint) {
+          setPreviewBlueprint(null)
+        } else if (showBuilderModal) {
+          setShowBuilderModal(false)
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [previewBlueprint, sharingBlueprint, showBuilderModal])
+
   // Load Blueprints
   const loadBlueprints = useCallback(async () => {
     setLoading(true)
