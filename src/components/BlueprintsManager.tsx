@@ -132,7 +132,9 @@ export function BlueprintsManager({
   onResetInitialOpenCreate,
 }: BlueprintsManagerProps) {
   const [blueprints, setBlueprints] = useState<WorkspaceBlueprint[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [library, setLibrary] = useState<'ready' | 'saved'>('ready')
   const [selectedFilterMode, setSelectedFilterMode] = useState<OrbytMode | 'all'>('all')
 
   // Create / Edit Modal State
@@ -141,6 +143,7 @@ export function BlueprintsManager({
   const [builderName, setBuilderName] = useState('')
   const [builderDesc, setBuilderDesc] = useState('')
   const [builderMode, setBuilderMode] = useState<OrbytMode>(activeMode)
+  const [builderPresetConfig, setBuilderPresetConfig] = useState<WorkspaceBlueprint['config'] | null>(null)
   const [builderIncludeContent, setBuilderIncludeContent] = useState(false)
   const [selectedPageIdsForContent, setSelectedPageIdsForContent] = useState<string[]>([])
   const [savingBlueprint, setSavingBlueprint] = useState(false)
@@ -154,6 +157,8 @@ export function BlueprintsManager({
   const [applyOptionModePrefs, setApplyOptionModePrefs] = useState(true)
   const [applyOptionContent, setApplyOptionContent] = useState(false)
   const [applying, setApplying] = useState(false)
+  const [applyStage, setApplyStage] = useState<'review' | 'select' | 'confirm'>('review')
+  const [applyFeedback, setApplyFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
   // Sharing Modal State
   const [sharingBlueprint, setSharingBlueprint] = useState<WorkspaceBlueprint | null>(null)
@@ -184,28 +189,22 @@ export function BlueprintsManager({
   // Load Blueprints
   const loadBlueprints = useCallback(async () => {
     setLoading(true)
+    setLoadError(null)
     try {
       const modeParam = selectedFilterMode === 'all' ? undefined : selectedFilterMode
       const data = await fetchWorkspaceBlueprints(modeParam, sessionToken || undefined)
       setBlueprints(data)
     } catch (err) {
       console.error('Failed to load blueprints:', err)
-      notify?.('Failed to load blueprints', 'error')
+      setLoadError(err instanceof Error ? err.message : 'Could not load saved setups.')
     } finally {
       setLoading(false)
     }
-  }, [selectedFilterMode, sessionToken, notify])
+  }, [selectedFilterMode, sessionToken])
 
   useEffect(() => {
     loadBlueprints()
   }, [loadBlueprints])
-
-  useEffect(() => {
-    if (initialOpenCreate) {
-      handleOpenCreateModal()
-      onResetInitialOpenCreate?.()
-    }
-  }, [initialOpenCreate, onResetInitialOpenCreate])
 
   // Open Create Modal
   const handleOpenCreateModal = useCallback((prefillPreset?: typeof CURATED_PRESETS[0]) => {
@@ -215,17 +214,27 @@ export function BlueprintsManager({
       setBuilderName(prefillPreset.name)
       setBuilderDesc(prefillPreset.description)
       setBuilderMode(prefillPreset.target_mode)
+      setBuilderPresetConfig(prefillPreset.config)
       setBuilderIncludeContent(false)
       setSelectedPageIdsForContent([])
     } else {
       setBuilderName(`My ${activeMode} Blueprint`)
       setBuilderDesc(`Captured workspace configuration for ${activeMode} mode`)
       setBuilderMode(activeMode)
+      setBuilderPresetConfig(null)
       setBuilderIncludeContent(false)
       setSelectedPageIdsForContent([])
     }
     setShowBuilderModal(true)
   }, [activeMode])
+
+  useEffect(() => {
+    if (initialOpenCreate) {
+      setLibrary('saved')
+      handleOpenCreateModal()
+      onResetInitialOpenCreate?.()
+    }
+  }, [handleOpenCreateModal, initialOpenCreate, onResetInitialOpenCreate])
 
   // Open Edit Modal
   const handleOpenEditModal = (bp: WorkspaceBlueprint) => {
@@ -257,10 +266,11 @@ export function BlueprintsManager({
     try {
       // Build safe configuration payload from current interface settings
       const safeConfig: WorkspaceBlueprint['config'] = {
-        dashboard_layout: interfaceSettings?.dashboard_layout || { widgets: [] },
-        sidebar_preferences: interfaceSettings?.sidebar_preferences || { sections: [] },
-        mode_preferences: interfaceSettings?.mode_preferences || {},
-        custom_shortcuts: interfaceSettings?.custom_shortcuts || [],
+        ...(builderPresetConfig || {}),
+        dashboard_layout: builderPresetConfig?.dashboard_layout || interfaceSettings?.dashboard_layout || { widgets: [] },
+        sidebar_preferences: builderPresetConfig?.sidebar_preferences || interfaceSettings?.sidebar_preferences || { sections: [] },
+        mode_preferences: builderPresetConfig?.mode_preferences || interfaceSettings?.mode_preferences || {},
+        custom_shortcuts: builderPresetConfig?.custom_shortcuts || interfaceSettings?.custom_shortcuts || [],
       }
 
       // Build content bundle if explicitly selected
@@ -344,6 +354,8 @@ export function BlueprintsManager({
   // Open Preview Modal
   const handleOpenPreview = (bp: WorkspaceBlueprint, e: React.MouseEvent) => {
     e.stopPropagation()
+    setApplyFeedback(null)
+    setApplyStage('review')
     setPreviewBlueprint(bp)
     setApplyOptionMode(true)
     setApplyOptionDashboard(true)
@@ -355,6 +367,10 @@ export function BlueprintsManager({
   // Apply Blueprint
   const handleApplyBlueprint = async () => {
     if (!previewBlueprint) return
+    if (!interfaceSettings) {
+      setApplyFeedback({ type: 'error', message: 'Workspace settings have not loaded. This setup cannot be applied safely yet.' })
+      return
+    }
     setApplying(true)
     try {
       const res = await applyWorkspaceBlueprint(
@@ -374,11 +390,11 @@ export function BlueprintsManager({
       }
 
       onRefreshData?.()
-      notify?.(res.message || 'Blueprint applied successfully!', 'success')
+      setApplyFeedback({ type: 'success', message: res.message || `“${previewBlueprint.name}” was applied.` })
       setPreviewBlueprint(null)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to apply blueprint'
-      notify?.(msg, 'error')
+      setApplyFeedback({ type: 'error', message: msg })
     } finally {
       setApplying(false)
     }
@@ -522,210 +538,193 @@ export function BlueprintsManager({
     return blueprints.filter((b) => b.target_mode === selectedFilterMode)
   }, [blueprints, selectedFilterMode])
 
+  const previewWidgets = previewBlueprint
+    ? applyOptionDashboard && previewBlueprint.config?.dashboard_layout
+      ? previewBlueprint.config?.dashboard_layout?.widgets || []
+      : interfaceSettings?.mode_preferences?.[previewBlueprint.target_mode]?.dashboard_layout?.widgets || interfaceSettings?.dashboard_layout?.widgets || []
+    : []
+  const previewSidebarSections = previewBlueprint
+    ? applyOptionSidebar && previewBlueprint.config?.sidebar_preferences
+      ? previewBlueprint.config?.sidebar_preferences?.sections || []
+      : interfaceSettings?.sidebar_preferences?.sections || []
+    : []
+  const previewWillApplyDashboard = Boolean(applyOptionDashboard && previewBlueprint?.config?.dashboard_layout)
+  const previewWillApplySidebar = Boolean(applyOptionSidebar && previewBlueprint?.config?.sidebar_preferences)
+  const previewModeSettings = Object.keys(previewBlueprint?.config?.mode_preferences || {})
+  const previewPages = previewBlueprint?.include_content ? previewBlueprint.content_bundle?.pages || [] : []
+  const applyModeChange = Boolean(applyOptionMode && previewBlueprint?.target_mode && previewBlueprint.target_mode !== activeMode)
+  const selectedChangeCount = [applyModeChange, previewWillApplyDashboard, previewWillApplySidebar, applyOptionModePrefs && previewModeSettings.length > 0, applyOptionContent && previewBlueprint?.include_content && (previewBlueprint.content_bundle?.pages?.length || 0) > 0].filter(Boolean).length
+  const applyActionLabel = selectedChangeCount === 1 && previewWillApplyDashboard
+    ? 'Replace dashboard layout'
+    : selectedChangeCount === 1 && previewWillApplySidebar
+      ? 'Replace shared navigation'
+      : selectedChangeCount === 1 && applyOptionModePrefs && previewModeSettings.length > 0
+        ? 'Replace mode settings'
+        : selectedChangeCount === 1 && applyOptionContent
+          ? 'Add page copies'
+      : selectedChangeCount === 1 && applyModeChange
+            ? 'Switch mode'
+            : 'Confirm and apply selected changes'
+
   return (
-    <div className="blueprints-manager">
-      {/* Header */}
-      <div className="blueprints-header">
-        <div className="blueprints-title-group">
-          <div className="blueprints-icon">📐</div>
-          <div>
-            <h1>Workspace Blueprints & Sharing</h1>
-            <p className="blueprints-subtitle">
-              Capture, share, and apply modular workspace interfaces, widget layouts, and starter templates.
-            </p>
-          </div>
+    <div className="blueprints-manager blueprints-v2">
+      <header className="bp-page-header">
+        <div>
+          <span className="bp-eyebrow">WORKSPACE SETUPS</span>
+          <h1>Blueprints</h1>
+          <p>Start from a ready-made layout or reuse a setup you saved.</p>
         </div>
+        <button type="button" className="bp-primary-action" onClick={() => { setLibrary('saved'); handleOpenCreateModal() }}>
+          <span aria-hidden="true">＋</span> Save current setup
+        </button>
+      </header>
+      {applyFeedback && <div className={`bp-feedback bp-feedback-${applyFeedback.type}`} role={applyFeedback.type === 'error' ? 'alert' : 'status'}><span>{applyFeedback.type === 'success' ? '✓' : '!'}</span>{applyFeedback.message}<button type="button" aria-label="Dismiss message" onClick={() => setApplyFeedback(null)}>×</button></div>}
 
-        <div className="blueprints-actions-bar">
-          <div className="blueprints-mode-filter">
-            <label htmlFor="bpModeFilterSelect">Mode Filter:</label>
-            <select
-              id="bpModeFilterSelect"
-              value={selectedFilterMode}
-              onChange={(e) => setSelectedFilterMode(e.target.value as OrbytMode | 'all')}
-              className="blueprints-select"
-            >
-              <option value="all">All Modes</option>
-              {MODES.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.icon} {m.label}
-                </option>
-              ))}
-            </select>
+      <nav className="bp-library-tabs" aria-label="Blueprint libraries">
+        <button type="button" className={library === 'ready' ? 'active' : ''} aria-current={library === 'ready' ? 'page' : undefined} onClick={() => setLibrary('ready')}>
+          Ready-made <span>{CURATED_PRESETS.length}</span>
+        </button>
+        <button type="button" className={library === 'saved' ? 'active' : ''} aria-current={library === 'saved' ? 'page' : undefined} onClick={() => setLibrary('saved')}>
+          Saved setups <span>{blueprints.length}</span>
+        </button>
+      </nav>
+
+      {library === 'ready' ? (
+        <section className="bp-library-panel" aria-label="Ready-made setups">
+          <div className="bp-section-heading">
+            <div><h2>Ready-made setups</h2><p>Choose a starting point, then tailor and save it for your workspace.</p></div>
           </div>
-
-          <label className="btn-secondary import-btn-label">
-            📥 Import JSON
-            <input
-              type="file"
-              accept=".json"
-              style={{ display: 'none' }}
-              onChange={handleImportFile}
-            />
-          </label>
-
-          <button
-            type="button"
-            className="btn-primary new-blueprint-btn"
-            onClick={() => handleOpenCreateModal()}
-          >
-            + Create Blueprint
-          </button>
-        </div>
-      </div>
-
-      {/* Main Body */}
-      <div className="blueprints-body">
-        {loading && blueprints.length === 0 ? (
-          <div className="blueprints-loading-state">
-            <span className="spinner"></span>
-            <p>Loading blueprints and shared layouts...</p>
-          </div>
-        ) : filteredBlueprints.length === 0 ? (
-          <div className="blueprints-empty-state">
-            <div className="empty-icon">📐</div>
-            <h3>No blueprints available {selectedFilterMode !== 'all' ? `in ${selectedFilterMode}` : ''}</h3>
-            <p>Capture your current layout as a reusable blueprint, or select one of the curated presets below.</p>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => handleOpenCreateModal()}
-            >
-              Capture Blueprint from Current Interface
-            </button>
-
-            <div className="curated-presets-section">
-              <h4>Curated Starter Presets</h4>
-              <div className="presets-grid">
-                {CURATED_PRESETS.map((preset) => (
-                  <div key={preset.name} className="preset-card">
-                    <div className="preset-card-header">
-                      <span
-                        className="preset-mode-badge"
-                        style={{ backgroundColor: MODES.find((m) => m.id === preset.target_mode)?.color }}
-                      >
-                        {preset.target_mode}
-                      </span>
-                      <h5>{preset.name}</h5>
+          <div className="bp-template-list">
+            {CURATED_PRESETS.map((preset) => {
+              const modeInfo = MODES.find((m) => m.id === preset.target_mode) || MODES[0]
+              const widgets = preset.config.dashboard_layout?.widgets || []
+              return (
+                <article key={preset.name} className="bp-template-card">
+                  <div className="bp-template-topline"><span className="bp-mode-pill" style={{ '--mode-color': modeInfo.color } as React.CSSProperties}>{modeInfo.icon} {modeInfo.label}</span><span className="bp-template-count">{widgets.length} dashboard widgets</span></div>
+                  <div className="bp-template-main">
+                    <div><h3>{preset.name}</h3><p>{preset.description}</p></div>
+                    <div className="bp-mini-dashboard" aria-label={`Preview of ${preset.name}`}>
+                      {widgets.map((widget, index) => <div className="bp-mini-widget" key={`${widget.id}-${index}`}><span>{widget.title}</span><i style={{ width: `${68 + (index % 3) * 12}%` }} /></div>)}
                     </div>
-                    <p>{preset.description}</p>
-                    <div className="preset-widgets-summary">
-                      <span>Widgets: {preset.config.dashboard_layout?.widgets.length || 0}</span>
-                      <span>•</span>
-                      <span>Sidebar sections: {preset.config.sidebar_preferences?.sections.length || 0}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn-secondary btn-sm use-preset-btn"
-                      onClick={() => handleOpenCreateModal(preset)}
-                    >
-                      Use as Blueprint
-                    </button>
                   </div>
-                ))}
-              </div>
+                  <div className="bp-template-footer"><span>Template · {modeInfo.label}</span><button type="button" className="bp-card-action" onClick={() => { setLibrary('saved'); handleOpenCreateModal(preset) }}>Customize setup <span aria-hidden="true">→</span></button></div>
+                </article>
+              )
+            })}
+          </div>
+        </section>
+      ) : (
+        <section className="bp-library-panel" aria-label="Saved setups">
+          <div className="bp-section-heading bp-saved-heading">
+            <div><h2>Saved setups</h2><p>Your reusable workspace layouts and shared Blueprints.</p></div>
+            <div className="bp-saved-controls">
+              <label className="bp-filter-label" htmlFor="bpModeFilterSelect">Mode</label>
+              <select id="bpModeFilterSelect" value={selectedFilterMode} onChange={(e) => setSelectedFilterMode(e.target.value as OrbytMode | 'all')} className="blueprints-select">
+                <option value="all">All modes</option>{MODES.map((m) => <option key={m.id} value={m.id}>{m.icon} {m.label}</option>)}
+              </select>
+              <label className="bp-import-action">Import<input type="file" accept=".json" onChange={handleImportFile} /></label>
+              <button type="button" className="bp-secondary-action" onClick={() => handleOpenCreateModal()}>＋ Create</button>
             </div>
           </div>
-        ) : (
-          <div className="blueprints-grid">
+
+          {loading && blueprints.length === 0 ? (
+            <div className="bp-state-panel"><span className="spinner" /><p>Loading saved setups…</p></div>
+          ) : loadError ? (
+            <div className="bp-state-panel bp-error-state"><span className="bp-state-mark">!</span><h3>Saved setups didn’t load</h3><p>{loadError}</p><button type="button" className="bp-secondary-action" onClick={loadBlueprints}>Try again</button></div>
+          ) : filteredBlueprints.length === 0 ? (
+            <div className="bp-state-panel bp-empty-state"><span className="bp-state-mark">◇</span><h3>{blueprints.length ? `No setups for ${selectedFilterMode}` : 'Nothing saved yet'}</h3><p>{blueprints.length ? 'Choose another mode to see its setups.' : 'Save your current workspace setup or import a Blueprint to see it here.'}</p><div><button type="button" className="bp-primary-action" onClick={() => handleOpenCreateModal()}>Save current setup</button><label className="bp-import-action">Import<input type="file" accept=".json" onChange={handleImportFile} /></label></div></div>
+          ) : (
+          <div className="blueprints-grid bp-saved-grid">
             {filteredBlueprints.map((bp) => {
               const modeInfo = MODES.find((m) => m.id === bp.target_mode) || MODES[0]
-              const widgetCount = bp.config?.dashboard_layout?.widgets?.length || 0
-              const sectionCount = bp.config?.sidebar_preferences?.sections?.length || 0
-              const pageCount = bp.include_content ? bp.content_bundle?.pages?.length || 0 : 0
+              const includedWidgets = bp.config?.dashboard_layout?.widgets || []
+              const allNavItems = bp.config?.sidebar_preferences?.sections || []
+              const visibleNavItems = allNavItems.filter((section) => section.visible)
+              const includedPages = bp.include_content ? bp.content_bundle?.pages || [] : []
+              const summaryParts = [
+                includedWidgets.length > 0 && `${includedWidgets.length} dashboard widgets`,
+                allNavItems.length > 0 && 'shared navigation',
+                includedPages.length > 0 && `${includedPages.length} starter page${includedPages.length === 1 ? '' : 's'}`,
+              ].filter(Boolean)
+              const cardSummary = bp.description?.trim() || (summaryParts.length ? `Includes ${summaryParts.join(', ')}.` : 'No description or included items saved.')
               const isOwner = bp.user_permission === 'owner'
 
               return (
-                <div
-                  key={bp.id}
-                  className="blueprint-card"
-                  onClick={(e) => handleOpenPreview(bp, e)}
-                >
+                <article key={bp.id} className="blueprint-card bp-saved-card">
                   <div className="blueprint-card-header">
                     <div className="bp-mode-icon" style={{ backgroundColor: modeInfo.color }}>
                       {modeInfo.icon}
                     </div>
                     <div className="bp-title-box">
                       <h3 className="bp-name">{bp.name}</h3>
-                      <div className="bp-meta-tags">
-                        <span className="bp-mode-tag" style={{ color: modeInfo.color }}>
-                          {bp.target_mode} Mode
-                        </span>
-                        <span className="bp-version-tag">v{bp.version}</span>
-                        <span className={`bp-perm-tag perm-${bp.user_permission}`}>
-                          {isOwner ? 'Owner' : `Shared (${bp.user_permission})`}
-                        </span>
-                      </div>
                     </div>
                   </div>
 
-                  {bp.description && <p className="bp-desc">{bp.description}</p>}
+                  <div className="bp-card-meta">
+                    <span style={{ '--mode-color': modeInfo.color } as React.CSSProperties}>{modeInfo.label}</span>
+                    <span>v{bp.version}</span>
+                    <span>{isOwner ? 'Owner' : `Shared · Can ${bp.user_permission === 'edit' ? 'edit' : 'view'}`}</span>
+                  </div>
+                  <p className="bp-desc">{cardSummary}</p>
 
-                  {/* Components Summary */}
-                  <div className="bp-specs-grid">
-                    <div className="bp-spec-item">
-                      <span className="spec-val">{widgetCount}</span>
-                      <span className="spec-lbl">Widgets</span>
-                    </div>
-                    <div className="bp-spec-item">
-                      <span className="spec-val">{sectionCount}</span>
-                      <span className="spec-lbl">Sidebar Sections</span>
-                    </div>
-                    <div className="bp-spec-item">
-                      <span className="spec-val">{pageCount > 0 ? pageCount : 'None'}</span>
-                      <span className="spec-lbl">Starter Pages</span>
-                    </div>
-                    <div className="bp-spec-item">
-                      <span className="spec-val">{bp.share_count || 0}</span>
-                      <span className="spec-lbl">Shares</span>
+                  <div className="bp-card-includes">
+                    <span className="bp-card-includes-label">INCLUDES</span>
+                    <div className="bp-card-content-list">
+                      {includedWidgets.length > 0 && <div><span className="bp-content-count">{includedWidgets.length}</span><span className="bp-content-kind">Dashboard widgets</span><span className="bp-content-names">{includedWidgets.slice(0, 2).map((widget) => widget.title).filter(Boolean).join(' · ')}{includedWidgets.length > 2 ? ` +${includedWidgets.length - 2}` : ''}</span></div>}
+                      {allNavItems.length > 0 && <div><span className="bp-content-count">{visibleNavItems.length}/{allNavItems.length}</span><span className="bp-content-kind">Nav visible / total</span><span className="bp-content-names">{visibleNavItems.slice(0, 2).map((section) => section.label).join(' · ') || 'All hidden'}{visibleNavItems.length > 2 ? ` +${visibleNavItems.length - 2}` : ''}{allNavItems.length > visibleNavItems.length ? ` · ${allNavItems.length - visibleNavItems.length} hidden` : ''}</span></div>}
+                      {includedPages.length > 0 && <div><span className="bp-content-count">{includedPages.length}</span><span className="bp-content-kind">Starter page copies</span><span className="bp-content-names">{includedPages.slice(0, 2).map((page) => page.title).join(' · ')}{includedPages.length > 2 ? ` +${includedPages.length - 2}` : ''}</span></div>}
+                      {summaryParts.length === 0 && <span className="bp-no-includes">No saved dashboard, navigation, or page content.</span>}
                     </div>
                   </div>
 
-                  {/* Footer Action buttons */}
-                  <div className="blueprint-card-footer" onClick={(e) => e.stopPropagation()}>
+                  <div className="blueprint-card-footer bp-card-footer" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
-                      className="btn-apply-blueprint"
+                      className="btn-apply-blueprint bp-inspect-action"
                       onClick={(e) => handleOpenPreview(bp, e)}
                     >
-                      ▶ Preview & Apply
+                      Inspect setup <span aria-hidden="true">→</span>
                     </button>
 
-                    <div className="bp-tool-actions">
+                    <div className="bp-tool-actions" aria-label="Other Blueprint actions">
                       {isOwner && (
                         <button
                           type="button"
                           className="btn-icon-bp"
                           title="Manage sharing & permissions"
+                          aria-label="Manage sharing and permissions"
                           onClick={(e) => handleOpenSharing(bp, e)}
                         >
-                          👥
+                          Share
                         </button>
                       )}
                       <button
                         type="button"
                         className="btn-icon-bp"
                         title="Export blueprint as JSON file"
+                          aria-label="Export Blueprint"
                         onClick={(e) => handleExport(bp, e)}
                       >
-                        📤
+                          Export
                       </button>
                       <button
                         type="button"
                         className="btn-icon-bp"
                         title="Duplicate as new blueprint"
+                          aria-label="Duplicate Blueprint"
                         onClick={(e) => handleDuplicate(bp, e)}
                       >
-                        📋
+                          Duplicate
                       </button>
                       {bp.user_permission !== 'view' && (
                         <button
                           type="button"
                           className="btn-icon-bp"
                           title="Edit blueprint"
+                          aria-label="Edit Blueprint"
                           onClick={() => handleOpenEditModal(bp)}
                         >
-                          ✏️
+                          Edit
                         </button>
                       )}
                       {isOwner && (
@@ -733,31 +732,34 @@ export function BlueprintsManager({
                           type="button"
                           className="btn-icon-bp danger"
                           title="Delete blueprint"
+                          aria-label="Delete Blueprint"
                           onClick={(e) => handleDelete(bp, e)}
                         >
-                          🗑️
+                          Delete
                         </button>
                       )}
                     </div>
                   </div>
-                </div>
+                </article>
               )
             })}
           </div>
-        )}
-      </div>
+          )}
+        </section>
+      )}
 
       {/* Preview & Apply Modal */}
       {previewBlueprint && (
         <div className="modal-overlay" onClick={() => setPreviewBlueprint(null)}>
-          <div className="modal-content blueprint-preview-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-content blueprint-preview-modal bp-preview-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div className="preview-header-title">
-                <span className="preview-icon">📐</span>
+                <span className="preview-icon">{MODES.find((m) => m.id === previewBlueprint.target_mode)?.icon || '◇'}</span>
                 <div>
-                  <h2>Preview & Apply: {previewBlueprint.name}</h2>
+                  <span className="bp-eyebrow">PREVIEW · {previewBlueprint.target_mode.toUpperCase()}</span>
+                  <h2>{previewBlueprint.name}</h2>
                   <p className="preview-subtitle">
-                    Mode: {previewBlueprint.target_mode} • Version {previewBlueprint.version} • Created by {previewBlueprint.owner_name || previewBlueprint.owner_email || 'You'}
+                    See what this setup changes before applying it.
                   </p>
                 </div>
               </div>
@@ -771,108 +773,114 @@ export function BlueprintsManager({
             </div>
 
             <div className="modal-body preview-modal-body">
-              {previewBlueprint.description && (
-                <div className="preview-desc-box">
-                  <p>{previewBlueprint.description}</p>
-                </div>
-              )}
+              <div className="bp-flow-steps"><span className={applyStage === 'review' ? 'current' : 'done'}>1&nbsp; Review</span><i /><span className={applyStage === 'select' ? 'current' : applyStage === 'confirm' ? 'done' : ''}>2&nbsp; Choose parts</span><i /><span className={applyStage === 'confirm' ? 'current' : ''}>3&nbsp; Confirm</span></div>
+              {applyStage === 'review' ? <>
+              {previewBlueprint.description && <p className="bp-preview-description">{previewBlueprint.description}</p>}
 
-              <div className="preview-sections-breakdown">
-                {/* Widgets Breakdown */}
-                <div className="preview-breakdown-card">
-                  <h4>Dashboard Layout ({previewBlueprint.config?.dashboard_layout?.widgets?.length || 0} widgets)</h4>
-                  <div className="preview-chips-list">
-                    {previewBlueprint.config?.dashboard_layout?.widgets?.map((w, idx) => (
-                      <span key={idx} className="preview-widget-chip">
-                        {w.title} ({w.type})
-                      </span>
-                    )) || <span className="text-muted">No widgets</span>}
+              <div className="bp-preview-canvas">
+                <div className="bp-preview-canvas-head"><span>WORKSPACE PREVIEW</span><span>{previewBlueprint.target_mode} mode</span></div>
+                <div className="bp-preview-layout">
+                  <div className="bp-preview-rail">
+                    <span className="bp-preview-rail-title">{MODES.find((m) => m.id === previewBlueprint.target_mode)?.label}</span>
+                    {previewSidebarSections.filter((section) => section.visible).map((section) => <span key={section.id}>{section.label}</span>)}
+                    {previewSidebarSections.filter((section) => section.visible).length === 0 && <span>Default navigation</span>}
+                  </div>
+                  <div className="bp-preview-widgets">
+                    {previewWidgets.length ? previewWidgets.map((widget, idx) => (
+                      <div className={`bp-preview-widget ${widget.enabled === false ? 'disabled' : ''}`} key={`${widget.id}-${idx}`}>
+                        <span className="bp-preview-widget-dot" />
+                        <strong>{widget.title || widget.type}</strong>
+                        <small>{widget.enabled === false ? 'Off' : widget.type.replaceAll('_', ' ')}</small>
+                      </div>
+                    )) : <div className="bp-preview-no-widgets">No dashboard widgets in this selection.</div>}
                   </div>
                 </div>
-
-                {/* Sidebar Breakdown */}
-                <div className="preview-breakdown-card">
-                  <h4>Sidebar Navigation</h4>
-                  <div className="preview-chips-list">
-                    {previewBlueprint.config?.sidebar_preferences?.sections?.map((s, idx) => (
-                      <span key={idx} className={`preview-sidebar-chip ${s.visible ? 'visible' : 'hidden'}`}>
-                        {s.label} {s.visible ? '✓' : '✗'}
-                      </span>
-                    )) || <span className="text-muted">Standard navigation</span>}
-                  </div>
-                </div>
-
-                {/* Content pages if present */}
-                {previewBlueprint.include_content && previewBlueprint.content_bundle?.pages && (
-                  <div className="preview-breakdown-card">
-                    <h4>Included Starter Pages ({previewBlueprint.content_bundle.pages.length})</h4>
-                    <div className="preview-chips-list">
-                      {previewBlueprint.content_bundle.pages.map((p, idx) => (
-                        <span key={idx} className="preview-page-chip">
-                          {p.icon || '📄'} {p.title}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
 
-              {/* Safe Apply Options */}
-              <div className="apply-options-box">
-                <h4>Application Preferences</h4>
-                <p className="options-hint">
-                  Customize which aspects of this blueprint to apply to your workspace. Existing notes will never be deleted.
-                </p>
+              <div className="bp-preview-impact">
+                <h3>What’s included</h3>
+                <div className="bp-impact-row"><span>Mode</span><strong>{applyModeChange ? `Switch to ${previewBlueprint.target_mode}` : `Keep ${activeMode}`}</strong></div>
+                <div className="bp-impact-row"><span>Dashboard</span><strong>{previewWillApplyDashboard ? `${previewWidgets.length} widgets from setup` : `${previewWidgets.length} current widgets kept`}</strong></div>
+                <div className="bp-impact-row"><span>Shared navigation</span><strong>{previewWillApplySidebar ? `${previewSidebarSections.filter((section) => section.visible).length || 'Default'} visible items from setup` : 'Current navigation kept'}</strong></div>
+                {previewModeSettings.length > 0 && <div className="bp-impact-row"><span>Other mode settings</span><strong>{applyOptionModePrefs ? `${previewModeSettings.length} saved mode settings` : 'Current settings kept'}</strong></div>}
+                {previewBlueprint.include_content && (previewBlueprint.content_bundle?.pages?.length || 0) > 0 && <div className="bp-impact-row"><span>Starter pages</span><strong>{applyOptionContent ? `${previewBlueprint.content_bundle?.pages?.length} copies will be added` : `${previewBlueprint.content_bundle?.pages?.length} optional copies`}</strong></div>}
+              </div>
 
+              {applyFeedback?.type === 'error' && <div className="bp-inline-error" role="alert">{applyFeedback.message}</div>}
+
+              </> : applyStage === 'select' ? <>
+                <section className="bp-select-step" aria-labelledby="bp-select-title">
+                  <div className="bp-confirm-heading"><span className="bp-confirm-icon">2</span><div><h3 id="bp-select-title">Choose what to apply</h3><p>Selected dashboard, navigation, and mode settings replace saved settings.</p></div></div>
                 <div className="apply-checkboxes">
                   <label className="checkbox-row">
                     <input
                       type="checkbox"
                       checked={applyOptionMode}
+                      disabled={previewBlueprint.target_mode === activeMode}
                       onChange={(e) => setApplyOptionMode(e.target.checked)}
                     />
-                    <span>Switch active mode to <strong>{previewBlueprint.target_mode}</strong></span>
+                    <span>{previewBlueprint.target_mode === activeMode ? `Active mode is already ${activeMode}` : <>Switch active mode to <strong>{previewBlueprint.target_mode}</strong></>}</span>
                   </label>
 
                   <label className="checkbox-row">
                     <input
                       type="checkbox"
                       checked={applyOptionDashboard}
+                      disabled={!previewBlueprint.config?.dashboard_layout}
                       onChange={(e) => setApplyOptionDashboard(e.target.checked)}
                     />
-                    <span>Apply Dashboard Widgets Layout</span>
+                    <span>Replace default dashboard layout</span>
                   </label>
 
                   <label className="checkbox-row">
                     <input
                       type="checkbox"
                       checked={applyOptionSidebar}
+                      disabled={!previewBlueprint.config?.sidebar_preferences}
                       onChange={(e) => setApplyOptionSidebar(e.target.checked)}
                     />
-                    <span>Apply Sidebar Navigation Preferences</span>
+                    <span>Replace shared navigation preferences</span>
                   </label>
 
                   <label className="checkbox-row">
                     <input
                       type="checkbox"
                       checked={applyOptionModePrefs}
+                      disabled={previewModeSettings.length === 0}
                       onChange={(e) => setApplyOptionModePrefs(e.target.checked)}
                     />
-                    <span>Apply Mode-specific Configurations</span>
+                    <span>Replace saved preferences for: {previewModeSettings.length ? previewModeSettings.join(', ') : 'none included'}</span>
                   </label>
 
-                  {previewBlueprint.include_content && (
+                  {previewBlueprint.include_content && previewPages.length > 0 && (
                     <label className="checkbox-row highlight-content">
                       <input
                         type="checkbox"
                         checked={applyOptionContent}
                         onChange={(e) => setApplyOptionContent(e.target.checked)}
                       />
-                      <span>Create Starter Pages (copies template pages into your workspace)</span>
+                      <span>Add copies of {previewPages.length} starter page{previewPages.length === 1 ? '' : 's'} ({previewPages.map((page) => page.title).join(', ')})</span>
                     </label>
                   )}
                 </div>
-              </div>
+                {applyFeedback?.type === 'error' && <p className="bp-inline-error" role="alert">{applyFeedback.message}</p>}
+                </section>
+              </> : (
+                <section className="bp-confirm-step" aria-labelledby="bp-confirm-title">
+                  <div className="bp-confirm-heading"><span className="bp-confirm-icon">!</span><div><h3 id="bp-confirm-title">Confirm the outcome</h3><p>Review the selected changes before they’re saved.</p></div></div>
+                  <ul className="bp-outcome-list">
+                    {applyModeChange && <li><strong>Mode:</strong> Switch from {activeMode} to {previewBlueprint.target_mode}.</li>}
+                    {previewWillApplyDashboard && <li className="bp-outcome-replace"><strong>Dashboard layout:</strong> Replace the saved default layout with {previewWidgets.length} widget{previewWidgets.length === 1 ? '' : 's'} from this Blueprint.</li>}
+                    {previewWillApplySidebar && <li className="bp-outcome-replace"><strong>Shared navigation:</strong> Replace the current navigation preferences with this Blueprint’s settings. This change applies across modes.</li>}
+                    {applyOptionModePrefs && previewModeSettings.length > 0 && <li className="bp-outcome-replace"><strong>Mode preferences:</strong> Replace existing saved preferences for {previewModeSettings.join(', ')}. Other modes not listed keep their current preferences.</li>}
+                    {applyOptionContent && previewPages.length > 0 && <li><strong>Starter pages:</strong> Add {previewPages.length} new copies ({previewPages.map((page) => page.title).join(', ')}). The Blueprint templates and existing workspace pages stay in place.</li>}
+                    <li className="bp-outcome-preserve"><strong>Existing page content:</strong> Not overwritten or deleted by this apply operation.</li>
+                  </ul>
+                  {previewBlueprint.config?.custom_shortcuts?.length ? <p className="bp-api-limit">This Blueprint also contains custom shortcuts. The current apply API does not apply shortcuts.</p> : null}
+                  {applyFeedback?.type === 'error' && <p className="bp-inline-error" role="alert">{applyFeedback.message}</p>}
+                  {!interfaceSettings && <p className="bp-inline-error" role="alert">Workspace settings have not loaded, so applying is disabled for safety.</p>}
+                </section>
+              )}
             </div>
 
             <div className="modal-footer">
@@ -883,14 +891,21 @@ export function BlueprintsManager({
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={applying}
-                onClick={handleApplyBlueprint}
-              >
-                {applying ? 'Applying Layout...' : 'Confirm & Apply Blueprint'}
-              </button>
+              {applyStage === 'review' ? (
+                <button type="button" className="btn-primary" onClick={() => setApplyStage('select')}>Choose parts</button>
+              ) : applyStage === 'select' ? (
+                <>
+                  <button type="button" className="btn-secondary" onClick={() => setApplyStage('review')}>Back to preview</button>
+                  <button type="button" className="btn-primary" onClick={() => setApplyStage('confirm')}>Review outcome</button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="btn-secondary" onClick={() => setApplyStage('select')}>Back to options</button>
+                  <button type="button" className="btn-primary" disabled={applying || !interfaceSettings || selectedChangeCount === 0} onClick={handleApplyBlueprint}>
+                    {applying ? 'Applying…' : applyActionLabel}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -1067,7 +1082,9 @@ export function BlueprintsManager({
                   <div>
                     <strong>Capturing Current Layout</strong>
                     <p>
-                      This blueprint will package your current <strong>{interfaceSettings?.dashboard_layout?.widgets.length || 0} widgets</strong> and <strong>sidebar navigation structure</strong> as an isolated, repeatable layout.
+                      {builderPresetConfig
+                        ? <>Starting with <strong>{builderName}</strong>. Save it to add this setup to your library.</>
+                        : <>This saves your current <strong>{interfaceSettings?.dashboard_layout?.widgets.length || 0} dashboard widgets</strong> and navigation preferences as a reusable setup.</>}
                     </p>
                   </div>
                 </div>

@@ -1114,18 +1114,10 @@ export default function App() {
     }
   }, [interfaceSettings, activeMode])
 
-  // Phase 4: Resolved sidebar sections for the active mode (falling back to global defaults)
+  // Shared navigation stays fixed across modes; mode-specific settings only affect the main workspace.
   const sidebarSections = useMemo(() => {
-    let rawSections: SidebarSectionConfig[] = DEFAULT_SIDEBAR_SECTIONS
-    const modePref = interfaceSettings?.mode_preferences?.[activeMode]?.sidebar_preferences
-    if (modePref && Array.isArray(modePref.sections) && modePref.sections.length > 0) {
-      rawSections = modePref.sections
-    } else {
-      const configured = interfaceSettings?.sidebar_preferences?.sections
-      if (configured && configured.length > 0) {
-        rawSections = configured
-      }
-    }
+    const configured = interfaceSettings?.sidebar_preferences?.sections
+    const rawSections: SidebarSectionConfig[] = configured?.length ? configured : DEFAULT_SIDEBAR_SECTIONS
 
     // Restore Blueprints entry if missing from stored user configuration
     if (!rawSections.some((s) => s.id === 'nav_blueprints')) {
@@ -1141,7 +1133,7 @@ export default function App() {
     }
 
     return rawSections
-  }, [interfaceSettings, activeMode])
+  }, [interfaceSettings])
 
   if (sessionLoading) {
     return (
