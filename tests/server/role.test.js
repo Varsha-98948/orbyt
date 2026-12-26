@@ -1,0 +1,64 @@
+import { readFileSync } from 'node:fs';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { block, startHarness } from '../support/harness.js';
+
+let h, asApp;
+beforeAll(async () => {
+  let pg;
+  asApp = (work) => pg.transaction(async (tx) => {
+    await tx.exec('SET LOCAL ROLE orbyt_app');
+    return work(tx);
+  });
+  h = await startHarness({
+    // Everything the API does runs as the restricted role.
+    wrapDb: () => ({
+      query: (text, params = []) => asApp(async (tx) => (await tx.query(text, params)).rows),
+      transaction: (statements) => asApp(async (tx) => {
+        const out = [];
+        for (const s of statements) out.push((await tx.query(s.text, s.params ?? [])).rows);
+        return out;
+      }),
+    }),
+  });
+  pg = h.stack.pg;
+  await pg.exec(readFileSync('scripts/app-role.sql', 'utf8'));
+  await pg.exec(readFileSync('scripts/app-role.sql', 'utf8')); // can be repeated
+});
+afterAll(() => h.close());
+
+it('the restricted role is enough for everything the server does', async () => {
+  const user = await h.signUp();
+  const ok = async (...args) => {
+    const res = await user.api(...args);
+    expect(res.status, `${args[0]} ${args[1]} ${JSON.stringify(res.body)}`).toBeLessThan(300);
+    return res.body;
+  };
+  const { page } = await ok('POST', '/pages', { title: 'Page' });
+  const { revision } = await ok('GET', `/pages/${page.id}/blocks`);
+  await ok('PUT', `/pages/${page.id}/blocks`, { base_revision: revision, blocks: [block('hello [[Page]]')] });
+  await ok('PATCH', `/pages/${page.id}`, { title: 'Renamed' });
+  await ok('POST', `/pages/${page.id}/revisions`, { summary: 'Mine' });
+  await ok('GET', `/pages/${page.id}/backlinks`);
+  await ok('GET', '/graph');
+  await ok('GET', '/search?q=hello&mode=all');
+  await ok('GET', '/analytics');
+  await ok('POST', '/deadlines', { title: 'x', due_date: '2030-01-01', mode: 'Work' });
+  const { recipe } = await ok('POST', '/recipes', { name: 'r', trigger_type: 'manual', actions: [{ action_id: 'task:create-deadline', params: { title: 'x', due_date: 'today' } }] });
+  await ok('POST', `/recipes/${recipe.id}/run`);
+  const { blueprint } = await ok('POST', '/blueprints', { name: 'b', target_mode: 'Work', content_page_ids: [page.id] });
+  await ok('POST', `/blueprints/${blueprint.id}/apply`, { apply_content: true });
+  await ok('POST', '/interface/undo');
+  await ok('DELETE', `/pages/${page.id}`);
+  await ok('DELETE', `/trash/${page.id}`);
+  await ok('GET', '/export');
+  const { workspace } = await ok('GET', '/bootstrap');
+  await ok('DELETE', '', { confirm: workspace.name });
+});
+
+it('the restricted role cannot change tables, accounts, sessions or migrations', async () => {
+  for (const sql of [
+    'DROP TABLE public.workspace_pages', 'ALTER TABLE public.workspaces ADD COLUMN x int', 'CREATE TABLE public.x (id int)',
+    'UPDATE neon_auth."user" SET email = $$a$$', 'DELETE FROM neon_auth.session', 'SELECT * FROM neon_auth.account', 'SELECT * FROM neon_auth.jwks',
+    'DELETE FROM public.orbyt_migrations', 'UPDATE public.orbyt_meta SET value = $$x$$',
+  ]) await expect(asApp((tx) => tx.query(sql)), sql).rejects.toThrow(/permission denied|must be owner/);
+});

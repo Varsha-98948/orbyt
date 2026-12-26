@@ -1,0 +1,55 @@
+import { Ellipsis, FilePlus2, History, Link2, PanelRight, Pin, PinOff, Trash2 } from 'lucide-react'
+import { Fragment, useMemo } from 'react'
+import { SaveStatus } from '../editor/SaveStatus'
+import { useDocument } from '../editor/useDocument'
+import { pagePath } from '../lib/router'
+import type { Page } from '../lib/types'
+import { useStore } from '../state/feedback'
+import { openDialog, panelStore } from '../state/ui'
+import { actions, useWorkspace } from '../state/workspace'
+import { IconButton } from '../ui/Button'
+import { Link } from '../ui/Link'
+import { Menu, MenuDivider, MenuItem } from '../ui/Menu'
+
+/** Where the page sits, whether it is saved, and what can be done with it. */
+export function PageBar({ page }: { page: Page }) {
+  const { pages } = useWorkspace()
+  const { state } = useDocument(page.id)
+  const panel = useStore(panelStore)
+  const parents = useMemo(() => {
+    const byId = new Map(pages.map((p) => [p.id, p]))
+    const out: Page[] = []
+    for (let p = byId.get(page.parent_page_id ?? ''); p && !out.includes(p); p = byId.get(p.parent_page_id ?? '')) out.unshift(p)
+    return out
+  }, [pages, page.parent_page_id])
+  const ready = state.status === 'ready'
+
+  return (
+    <>
+      <nav aria-label="Location" className="crumbs">
+        <ol>
+          <li className="crumb-parent"><Link to="/pages">Pages</Link></li>
+          {parents.map((p) => <Fragment key={p.id}><li className="crumb-parent"><Link className="truncate" to={pagePath(p.id)}>{p.title}</Link></li></Fragment>)}
+          <li aria-current="page" className="truncate">{page.title}</li>
+        </ol>
+      </nav>
+      <SaveStatus state={state} />
+      <div className="page-actions">
+        <IconButton
+          className="only-wide" label="Pin page" title={page.pinned ? 'Unpin page' : 'Pin page'} aria-pressed={page.pinned} icon={<Pin />}
+          onClick={() => void actions.togglePin(page)}
+        />
+        <IconButton className="only-wide" label="Page details" aria-pressed={panel !== null} icon={<PanelRight />} onClick={() => panelStore.set(panel ? null : 'references')} />
+        <Menu label="Page actions" align="end" trigger={(props) => <IconButton label="Page actions" icon={<Ellipsis />} {...props} />}>
+          <MenuItem icon={page.pinned ? <PinOff aria-hidden /> : <Pin aria-hidden />} onSelect={() => void actions.togglePin(page)}>{page.pinned ? 'Unpin' : 'Pin'}</MenuItem>
+          <MenuItem icon={<FilePlus2 aria-hidden />} onSelect={() => openDialog({ type: 'new-page', parentId: page.id })}>New sub-page</MenuItem>
+          <MenuItem icon={<Link2 aria-hidden />} onSelect={() => panelStore.set('references')}>What links here</MenuItem>
+          <MenuItem icon={<PanelRight aria-hidden />} onSelect={() => panelStore.set('details')}>Details</MenuItem>
+          <MenuItem icon={<History aria-hidden />} disabled={!ready} onSelect={() => openDialog({ type: 'history', pageId: page.id })}>History</MenuItem>
+          <MenuDivider />
+          <MenuItem icon={<Trash2 aria-hidden />} danger onSelect={() => void actions.trashPage(page)}>Move to trash</MenuItem>
+        </Menu>
+      </div>
+    </>
+  )
+}

@@ -1,0 +1,162 @@
+import { badRequest } from '../lib/http.js';
+import { MODES, isPlainObject } from '../lib/validate.js';
+
+/**
+ * How interface settings work:
+ *  - The sidebar is the same in every mode and lives in `sidebar_preferences`.
+ *  - A dashboard belongs to one mode and lives in `mode_preferences[mode].dashboard_layout`.
+ *  - A mode without its own dashboard shows `dashboard_layout`, the shared starting point.
+ * Every write changes exactly one of these.
+ */
+
+export const WIDGET_TYPES = ['recent_pages', 'pinned_pages', 'tasks', 'project_shortcuts', 'deadlines'];
+
+export const SIDEBAR_SECTIONS = [
+  { id: 'nav_home', label: 'Home', visible: true, locked: true },
+  { id: 'nav_pages', label: 'Pages', visible: true },
+  { id: 'pages_tree', label: 'Page tree', visible: true },
+  { id: 'quick_pinned', label: 'Pinned', visible: true },
+  { id: 'nav_automations', label: 'Automations', visible: true },
+  { id: 'nav_blueprints', label: 'Blueprints', visible: true },
+  { id: 'nav_analytics', label: 'Insights', visible: true },
+  { id: 'nav_settings', label: 'Settings', visible: true, locked: true },
+];
+
+export const DEFAULT_WIDGETS = [
+  { id: 'w-tasks', type: 'tasks', title: 'Tasks', enabled: true, settings: { showCompleted: false, limit: 6 } },
+  { id: 'w-deadlines', type: 'deadlines', title: 'Deadlines', enabled: true, settings: {} },
+  { id: 'w-recent-pages', type: 'recent_pages', title: 'Recent pages', enabled: true, settings: { limit: 6, mode: 'all' } },
+  { id: 'w-pinned-pages', type: 'pinned_pages', title: 'Pinned pages', enabled: true, settings: { limit: 6 } },
+];
+
+export const DEFAULT_INTERFACE = {
+  active_mode: 'Personal',
+  dashboard_layout: { widgets: DEFAULT_WIDGETS },
+  sidebar_preferences: { sections: SIDEBAR_SECTIONS },
+  custom_shortcuts: [],
+  mode_preferences: {},
+};
+
+export const INTERFACE_COLUMNS = `id, workspace_id, user_id, active_mode, dashboard_layout, sidebar_preferences,
+  custom_shortcuts, mode_preferences, (previous_settings IS NOT NULL) AS can_undo, updated_at`;
+
+const str = (v, max, fallback) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : fallback);
+
+/** Keeps only known widgets and settings. Bad entries are dropped so stored layouts can always be shown. */
+export function cleanDashboard(raw) {
+  const list = isPlainObject(raw) && Array.isArray(raw.widgets) ? raw.widgets : [];
+  const ids = new Set();
+  const widgets = [];
+  for (const w of list.slice(0, 20)) {
+    if (!isPlainObject(w) || !WIDGET_TYPES.includes(w.type)) continue;
+    let id = str(w.id, 50, `w-${w.type}`);
+    while (ids.has(id)) id = `${id.slice(0, 46)}-${ids.size}`;
+    ids.add(id);
+    const s = isPlainObject(w.settings) ? w.settings : {};
+    const settings = {};
+    if (Number.isInteger(s.limit) && s.limit >= 1 && s.limit <= 20) settings.limit = s.limit;
+    if (s.mode === 'all' || MODES.includes(s.mode)) settings.mode = s.mode;
+    if (typeof s.showCompleted === 'boolean') settings.showCompleted = s.showCompleted;
+    widgets.push({ id, type: w.type, title: str(w.title, 60, 'Widget'), enabled: w.enabled !== false, settings });
+  }
+  return { widgets };
+}
+
+/** Names used by earlier versions. Anything else is a label the user or a blueprint chose. */
+const OLD_LABELS = new Set(["Pages Explorer", "Workspace Pages Tree", "Pinned Shortcuts"]);
+
+/** Known sections only, in the chosen order, with any missing ones added back. */
+export function cleanSidebar(raw) {
+  const list = isPlainObject(raw) && Array.isArray(raw.sections) ? raw.sections : [];
+  const known = new Map(SIDEBAR_SECTIONS.map((s) => [s.id, s]));
+  const sections = [];
+  for (const s of list) {
+    const def = isPlainObject(s) ? known.get(s.id) : null;
+    if (!def) continue;
+    known.delete(s.id);
+    const label = OLD_LABELS.has(s.label) ? def.label : str(s.label, 40, def.label);
+    sections.push({ ...def, label, visible: def.locked ? true : s.visible !== false });
+  }
+  for (const def of known.values()) {
+    // Settings stays last; anything else that is new goes just before it.
+    const at = def.id === 'nav_settings' ? -1 : sections.findIndex((s) => s.id === 'nav_settings');
+    if (at === -1) sections.push({ ...def });
+    else sections.splice(at, 0, { ...def });
+  }
+  return { sections };
+}
+
+export function cleanShortcuts(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 20)
+    .filter((s) => isPlainObject(s) && typeof s.title === 'string' && typeof s.url === 'string' && /^(https?:\/\/|\/(?!\/))/.test(s.url.trim()))
+    .map((s) => ({ title: s.title.slice(0, 100), url: s.url.trim().slice(0, 500), ...(MODES.includes(s.mode) ? { mode: s.mode } : {}) }));
+}
+
+export function cleanModePreferences(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const mode of MODES) {
+    if (isPlainObject(raw[mode]) && isPlainObject(raw[mode].dashboard_layout)) {
+      out[mode] = { dashboard_layout: cleanDashboard(raw[mode].dashboard_layout) };
+    }
+  }
+  return out;
+}
+
+/** What the client receives: always complete and safe to render, whatever is stored. */
+export function presentInterface(row) {
+  return {
+    ...row,
+    active_mode: MODES.includes(row.active_mode) ? row.active_mode : 'Personal',
+    dashboard_layout: cleanDashboard(row.dashboard_layout),
+    sidebar_preferences: cleanSidebar(row.sidebar_preferences),
+    custom_shortcuts: cleanShortcuts(row.custom_shortcuts),
+    mode_preferences: cleanModePreferences(row.mode_preferences),
+  };
+}
+
+const SNAPSHOT = `jsonb_build_object('active_mode', active_mode, 'dashboard_layout', dashboard_layout,
+  'sidebar_preferences', sidebar_preferences, 'mode_preferences', mode_preferences)`;
+
+/**
+ * Changes settings in one statement, so two quick changes cannot overwrite each other.
+ *
+ * @param {{ activeMode?: string, sidebar?: object, dashboard?: { mode: string, layout: object }, keepPrevious?: boolean }} change
+ */
+export async function updateInterface(db, userId, { activeMode, sidebar, dashboard, keepPrevious = false }) {
+  if (activeMode === undefined && !sidebar && !dashboard) throw badRequest('Nothing to change.');
+  const rows = await db.query(
+    `UPDATE public.workspace_interface_settings SET
+       previous_settings = CASE WHEN $6 THEN ${SNAPSHOT} ELSE previous_settings END,
+       active_mode = COALESCE($2, active_mode),
+       sidebar_preferences = COALESCE($3::jsonb, sidebar_preferences),
+       mode_preferences = CASE WHEN $4::text IS NULL THEN mode_preferences
+         ELSE jsonb_set(mode_preferences, ARRAY[$4::text],
+           COALESCE(mode_preferences->$4::text, '{}'::jsonb) || jsonb_build_object('dashboard_layout', $5::jsonb)) END,
+       updated_at = NOW()
+     WHERE user_id = $1 RETURNING ${INTERFACE_COLUMNS}`,
+    [
+      userId, activeMode ?? null, sidebar ? JSON.stringify(sidebar) : null, dashboard?.mode ?? null,
+      dashboard ? JSON.stringify(dashboard.layout) : null, keepPrevious,
+    ]
+  );
+  if (!rows.length) throw badRequest('Your workspace has not been set up yet.', 'no_workspace');
+  return presentInterface(rows[0]);
+}
+
+export async function undoInterface(db, userId) {
+  const rows = await db.query(
+    `UPDATE public.workspace_interface_settings SET
+       active_mode = previous_settings->>'active_mode',
+       dashboard_layout = previous_settings->'dashboard_layout',
+       sidebar_preferences = previous_settings->'sidebar_preferences',
+       mode_preferences = previous_settings->'mode_preferences',
+       previous_settings = NULL, updated_at = NOW()
+     WHERE user_id = $1 AND previous_settings IS NOT NULL RETURNING ${INTERFACE_COLUMNS}`,
+    [userId]
+  );
+  if (!rows.length) throw badRequest('There is nothing to undo.', 'nothing_to_undo');
+  return presentInterface(rows[0]);
+}

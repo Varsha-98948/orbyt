@@ -1,10 +1,13 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import './index.css'
-import App from './App.tsx'
+import '@fontsource-variable/schibsted-grotesk'
+import './styles/tokens.css'
+import './styles/base.css'
+import './ui/ui.css'
+import './shell/shell.css'
+import './dialogs/dialogs.css'
+import App from './App'
+import { applyTheme } from './state/ui'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+applyTheme()
+createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)

@@ -1,95 +1,87 @@
-import react from '@vitejs/plugin-react'
-import { defineConfig, loadEnv, type Plugin, type Connect } from 'vite'
-import { handleApiRequest } from './server/api.js'
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import react from '@vitejs/plugin-react'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 
-const currentDir = typeof import.meta.dirname === 'string'
-  ? import.meta.dirname
-  : path.dirname(fileURLToPath(import.meta.url))
+const root = import.meta.dirname
 
-function resolveDbUrl(current: string): string {
-  if (current && current.trim()) return current.trim()
-  if (process.env.DATABASE_URL && process.env.DATABASE_URL.trim()) return process.env.DATABASE_URL.trim()
-  if (process.env.DATABASE_URL_UNPOOLED && process.env.DATABASE_URL_UNPOOLED.trim()) return process.env.DATABASE_URL_UNPOOLED.trim()
-  const candidateDirs = [
-    process.cwd(),
-    path.resolve(process.cwd(), 'orbyt'),
-    path.resolve(process.cwd(), '..'),
-    currentDir,
-  ]
-  const envFiles = ['.env.local', '.env']
-  for (const dir of candidateDirs) {
-    for (const f of envFiles) {
-      const full = path.resolve(dir, f)
-      if (fs.existsSync(full)) {
-        try {
-          const content = fs.readFileSync(full, 'utf-8')
-          const lines = content.split(/\r?\n/)
-          for (const line of lines) {
-            const trimmed = line.trim()
-            if (trimmed.startsWith('DATABASE_URL=')) {
-              const val = trimmed.split('=').slice(1).join('=').trim().replace(/^["']|["']$/g, '')
-              if (val) return val
-            }
-          }
-          for (const line of lines) {
-            const trimmed = line.trim()
-            if (trimmed.startsWith('DATABASE_URL_UNPOOLED=')) {
-              const val = trimmed.split('=').slice(1).join('=').trim().replace(/^["']|["']$/g, '')
-              if (val) return val
-            }
-          }
-        } catch {
-          // ignore read error
-        }
-      }
-    }
-  }
-  return ''
-}
-
-function neonApiPlugin(): Plugin {
-  let dbUrl = ''
-  let branch = 'production'
-
+/**
+ * `npm run dev` serves the API next to the interface.
+ *
+ * By default everything runs on this machine: a Postgres inside this process and a local sign-in
+ * server, with data kept in `.orbyt-local`. Set ORBYT_DEV_DB=neon to use the Neon branch in
+ * `.env.local` instead. That only works for a branch marked as a development database.
+ */
+function devBackend(): Plugin {
   return {
-    name: 'neon-api-plugin',
-    configResolved(config) {
-      const env = loadEnv(config.mode, process.cwd(), '')
-      dbUrl = env.DATABASE_URL || process.env.DATABASE_URL || ''
-      branch = env.NEON_BRANCH || process.env.NEON_BRANCH || 'production'
+    name: 'orbyt-dev-backend',
+    apply: 'serve',
+    async config(_, { isPreview }) {
+      if (isPreview) return
+      if (process.env.ORBYT_DEV_DB === 'neon') return
+      const port = Number(process.env.ORBYT_LOCAL_AUTH_PORT ?? 5199)
+      return { define: { 'import.meta.env.VITE_NEON_AUTH_URL': JSON.stringify(`http://localhost:${port}/neondb/auth`) } }
     },
-    configureServer(server) {
-      server.middlewares.use(createMiddleware(() => resolveDbUrl(dbUrl), () => branch))
-    },
-    configurePreviewServer(server) {
-      server.middlewares.use(createMiddleware(() => resolveDbUrl(dbUrl), () => branch))
+    async configureServer(server) {
+      const [{ createApi }, { createAuthenticator }, { createLogger }, { createScheduler }] = await Promise.all([
+        import('./server/app.js'), import('./server/lib/auth.js'), import('./server/lib/http.js'), import('./server/services/scheduler.js'),
+      ])
+      const all = createLogger()
+      // Requests are visible in the browser already.
+      const logger = { ...all, info: () => true }
+      const backend = process.env.ORBYT_DEV_DB === 'neon' ? await neonBackend(server.config.mode) : await localBackend((m) => server.config.logger.info(`  ✉  ${m}`))
+      const scheduler = createScheduler({ db: backend.db, logger })
+      const handle = createApi({
+        db: backend.db, logger, scheduler,
+        authenticate: createAuthenticator({ db: backend.db, jwksUrl: backend.jwksUrl, issuer: backend.authOrigin }),
+      })
+      scheduler.start()
+      server.httpServer?.on('close', () => void scheduler.stop().then(() => backend.close()))
+      server.middlewares.use((req, res, next) => {
+        handle(req, res).then((handled) => { if (!handled) next() }, next)
+      })
     },
   }
 }
 
-function createMiddleware(getDbUrl: () => string, getBranch: () => string): Connect.NextHandleFunction {
-  return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
-    try {
-      const handled = await handleApiRequest(req, res, getDbUrl(), getBranch())
-      if (!handled) {
-        next()
-      }
-    } catch (err: unknown) {
-      console.error('Unhandled API error:', err)
-      if (!res.headersSent) {
-        res.statusCode = 500
-        res.setHeader('Content-Type', 'application/json')
-        res.end(JSON.stringify({ ok: false, error: 'Internal server error' }))
-      }
-    }
+async function localBackend(onMail: (message: string) => void) {
+  const { startLocalStack } = await import('./dev/local-stack.js')
+  const dir = process.env.ORBYT_LOCAL_DIR ?? path.join(root, '.orbyt-local')
+  return startLocalStack({ dataDir: dir === 'memory' ? undefined : dir, authPort: Number(process.env.ORBYT_LOCAL_AUTH_PORT ?? 5199), onMail })
+}
+
+async function neonBackend(mode: string) {
+  const [{ loadConfig }, { createNeonDb }, { assertDatabaseReady }] = await Promise.all([
+    import('./server/config.js'), import('./server/lib/db.js'), import('./server/lib/migrate.js'),
+  ])
+  const config = loadConfig({ ...loadEnv(mode, root, ''), ORBYT_ENV: 'development' })
+  const db = createNeonDb(config.databaseUrl)
+  // Refuses any database that is not marked as a development one, production above all.
+  await assertDatabaseReady(db, 'development')
+  return { db, jwksUrl: config.jwksUrl, authOrigin: config.authOrigin, close: async () => {} }
+}
+
+/** The address is compiled into the page, so a build without it would only fail once it is opened. */
+function requireAuthUrl(): Plugin {
+  return {
+    name: 'orbyt-require-auth-url',
+    apply: 'build',
+    configResolved({ env }) {
+      const url: string = env.VITE_NEON_AUTH_URL ?? ''
+      if (!/^https?:\/\/./.test(url)) throw new Error('Set VITE_NEON_AUTH_URL to the Neon Auth address before building. See .env.example.')
+    },
   }
 }
 
-// https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), neonApiPlugin()],
+  plugins: [react(), devBackend(), requireAuthUrl()],
+  build: {
+    target: 'es2023',
+    rolldownOptions: {
+      // The sign-in library pulls in two large packages that it hardly uses here. Neither does anything
+      // just by being loaded, but they don't say so, which would keep all of their code in the bundle.
+      treeshake: { moduleSideEffects: (id) => !/node_modules[\\/](@supabase[\\/]auth-js|zod)[\\/]/.test(id) },
+      // Libraries change less often than the app, so returning visitors keep them cached.
+      output: { codeSplitting: { groups: [{ name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ }, { name: 'auth', test: /node_modules[\\/](@neondatabase|better-auth|@better-auth|@better-fetch|better-call|nanostores|zod|@supabase|defu)[\\/]/ }] } },
+    },
+  },
 })

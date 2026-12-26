@@ -1,77 +1,77 @@
 import http from 'node:http';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handleApiRequest } from './api.js';
+import { ConfigError, loadConfig } from './config.js';
+import { createApi } from './app.js';
+import { createAuthenticator } from './lib/auth.js';
+import { createNeonDb } from './lib/db.js';
+import { createLogger, describeError } from './lib/http.js';
+import { assertDatabaseReady } from './lib/migrate.js';
+import { createScheduler } from './services/scheduler.js';
+import { createStaticHandler, securityHeaders } from './static.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const projectRoot = path.resolve(__dirname, '..');
-const distDir = path.join(projectRoot, 'dist');
+const logger = createLogger();
+const distDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 
-// Read environment variables if not already loaded in process.env
-let dbUrl = process.env.DATABASE_URL || '';
-let branch = process.env.NEON_BRANCH || 'production';
+async function main() {
+  const config = loadConfig();
+  const db = createNeonDb(config.databaseUrl);
+  await assertDatabaseReady(db, config.environment);
 
-if (!dbUrl && fs.existsSync(path.join(projectRoot, '.env.local'))) {
-  const envContent = fs.readFileSync(path.join(projectRoot, '.env.local'), 'utf-8');
-  const match = envContent.match(/DATABASE_URL="?([^"\n\r]+)"?/);
-  if (match) dbUrl = match[1];
-  const branchMatch = envContent.match(/NEON_BRANCH="?([^"\n\r]+)"?/);
-  if (branchMatch) branch = branchMatch[1];
+  const serveStatic = createStaticHandler(distDir);
+  const scheduler = createScheduler({ db, logger });
+  const handleApi = createApi({
+    db,
+    logger,
+    scheduler,
+    authenticate: createAuthenticator({ db, jwksUrl: config.jwksUrl, issuer: config.authOrigin }),
+  });
+  const headers = Object.entries(securityHeaders({ authOrigin: config.authOrigin, https: config.environment === 'production' }));
+
+  const server = http.createServer(async (req, res) => {
+    for (const [name, value] of headers) res.setHeader(name, value);
+    try {
+      if (!(await handleApi(req, res))) await serveStatic(req, res);
+    } catch (err) {
+      logger.error('unhandled request error', describeError(err));
+      if (res.headersSent) res.destroy();
+      else res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Something went wrong.');
+    }
+  });
+  // Longer than common proxy idle timeouts, so the proxy never reuses a connection that has just closed.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 60_000;
+
+  let stopping = false;
+  const shutdown = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    logger.info('shutting down', { signal });
+    setTimeout(() => process.exit(1), 25_000).unref();
+    const closed = new Promise((resolve) => server.close(resolve));
+    server.closeIdleConnections();
+    await Promise.all([closed, scheduler.stop()]);
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+
+  server.on('error', (err) => {
+    logger.error('server error', describeError(err));
+    process.exit(1);
+  });
+  server.listen(config.port, config.host, () => {
+    logger.info('listening', { port: config.port, environment: config.environment, scheduler: config.schedulerEnabled });
+    if (config.schedulerEnabled) scheduler.start();
+  });
 }
 
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-};
+process.on('unhandledRejection', (err) => logger.error('unhandled rejection', describeError(err)));
 
-const server = http.createServer(async (req, res) => {
-  try {
-    // 1. Try handling as API request
-    const handled = await handleApiRequest(req, res, dbUrl, branch);
-    if (handled) return;
-
-    // 2. Serve static files from dist
-    const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    let filePath = path.join(distDir, parsedUrl.pathname);
-
-    if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
-      filePath = path.join(filePath, 'index.html');
-    }
-
-    if (!fs.existsSync(filePath)) {
-      // Fallback to index.html for SPA client routing
-      filePath = path.join(distDir, 'index.html');
-    }
-
-    if (fs.existsSync(filePath)) {
-      const ext = path.extname(filePath).toLowerCase();
-      const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-      res.writeHead(200, { 'Content-Type': contentType });
-      fs.createReadStream(filePath).pipe(res);
-      return;
-    }
-
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
-    res.end('Not Found. Please run `npm run build` before starting production server.');
-  } catch (err) {
-    console.error('Server error:', err);
-    res.writeHead(500, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: false, error: 'Internal Server Error' }));
-  }
-});
-
-const PORT = parseInt(process.env.PORT || '3000', 10);
-server.listen(PORT, () => {
-  console.log(`Orbyt server running at http://localhost:${PORT}`);
+main().catch((err) => {
+  logger.error('could not start', err instanceof ConfigError ? { error: err.message } : describeError(err));
+  // Let open connections close first; exiting in the middle of that crashes Node on Windows.
+  process.exitCode = 1;
+  setTimeout(() => process.exit(1), 1000).unref();
 });

@@ -1,0 +1,13 @@
+.setting { display: grid; grid-template-columns: 14rem minmax(0, 30rem); gap: var(--s4) var(--s7); padding: var(--s6) 0; border-top: 1px solid var(--line); }
+.setting > div > p { margin-top: var(--s1); color: var(--muted); }
+.setting-body { display: grid; gap: var(--s5); }
+.inline-form { display: flex; gap: var(--s2); align-items: flex-start; flex-wrap: wrap; }
+.inline-form .field { flex: 1 1 14rem; }
+/* Lines the button up with the field, below its label. */
+.inline-form .btn { margin-top: 1.47rem; }
+.setting-line { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); }
+.setting-line p { color: var(--muted); }
+.verify { display: grid; gap: var(--s3); justify-items: start; padding: var(--s4); border-radius: var(--radius); background: var(--accent-soft); }
+.verify .inline-form { width: 100%; }
+.btn.is-danger { color: var(--danger); }
+@media (max-width: 60rem) { .setting { grid-template-columns: minmax(0, 1fr); padding: var(--s5) 0; } }

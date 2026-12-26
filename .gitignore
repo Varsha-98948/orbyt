@@ -23,3 +23,11 @@ dist-ssr
 *.sln
 *.sw?
 .neon
+
+# Local development data
+.orbyt-local
+test-results
+playwright-report
+
+# Private: describes security problems. Keep out of a public repository.
+docs/ORBYT_*

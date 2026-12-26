@@ -1,0 +1,42 @@
+.editor { font-size: var(--text-lg); line-height: 1.65; display: flex; flex-direction: column; flex: 1; }
+.block { position: relative; display: flex; align-items: flex-start; gap: var(--s3); padding: 0.1875rem 0; }
+.block-text { flex: 1; min-width: 0; }
+.block .marker { flex: none; min-width: 1.125rem; color: var(--muted); }
+.block .check { margin-top: 0.27rem; }
+
+/* The field and its mirror share one cell, so the field is always exactly as tall as its text. */
+.grow { display: grid; }
+.grow > * { grid-area: 1 / 1; margin: 0; padding: 0; border: 0; font: inherit; letter-spacing: inherit; white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word; min-width: 0; }
+.grow > textarea { width: 100%; resize: none; overflow: hidden; background: none; color: transparent; caret-color: var(--text); outline: none; }
+.grow > textarea::placeholder { color: var(--muted); opacity: 0.85; }
+.grow-text { position: relative; z-index: 1; pointer-events: none; }
+.grow-text a { pointer-events: auto; }
+
+.block-heading-1 { font-size: 1.625rem; font-weight: 680; line-height: 1.3; letter-spacing: -0.012em; padding-top: var(--s5); }
+.block-heading-2 { font-size: 1.25rem; font-weight: 680; line-height: 1.35; padding-top: var(--s4); }
+.block-heading-3 { font-size: 1.0625rem; font-weight: 680; line-height: 1.4; padding-top: var(--s3); }
+.block:first-child { padding-top: 0; }
+.is-done .grow-text { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line-strong); }
+.block-code .block-text { background: var(--sunken); border-radius: var(--radius); padding: var(--s2) var(--s3) var(--s3); }
+.block-code .grow { font-family: var(--mono); font-size: var(--text-sm); line-height: 1.6; tab-size: 2; }
+.block-code .input-compact { border-color: transparent; background-color: transparent; color: var(--muted); margin-left: calc(-1 * var(--s3)); min-height: 1.75rem; }
+
+/* Tools sit in the margin and appear when the block is in use. */
+.block-tools { position: absolute; right: 100%; top: 0.1rem; display: flex; padding-right: var(--s2); opacity: 0; transition: opacity var(--fast) var(--ease); }
+.block-tools .btn { width: 1.5rem; --control: 1.75rem; }
+.block:hover > .block-tools, .block:focus-within > .block-tools, .block-tools:has([aria-expanded='true']) { opacity: 1; }
+.block-heading-1 .block-tools { top: 1.65rem; }
+.block-heading-2 .block-tools { top: 1.05rem; }
+.block-heading-3 .block-tools { top: 0.72rem; }
+.block:first-child .block-tools { top: 0.1rem; }
+
+.editor-tail { flex: 1; min-height: 8rem; cursor: text; }
+.editor-tail:focus-visible { outline-offset: -4px; }
+
+/* No margin to use on small screens: one options button, at the end of the line. */
+@media (max-width: 60rem) {
+  .block { padding-right: 2rem; }
+  .block-tools { right: 0; left: auto; padding: 0; }
+  .block-tools .btn { width: 1.75rem; }
+  .block-tools > .btn:first-child { display: none; }
+}

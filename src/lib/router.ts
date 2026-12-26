@@ -1,0 +1,43 @@
+import { createStore, useStore } from '../state/feedback'
+
+export type Route =
+  | { name: 'home' }
+  | { name: 'pages'; view: 'list' | 'map' | 'trash' }
+  | { name: 'page'; id: string }
+  | { name: 'automations'; view: 'recipes' | 'history' }
+  | { name: 'blueprints'; view: 'ready' | 'saved' }
+  | { name: 'insights' }
+  | { name: 'settings' }
+  | { name: 'reset-password' }
+  | { name: 'not-found' }
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+export function parseRoute(pathname: string): Route {
+  const [first = '', second, extra] = pathname.split('/').filter(Boolean)
+  if (extra) return { name: 'not-found' }
+  if (!first) return { name: 'home' }
+  if (first === 'pages') {
+    if (!second) return { name: 'pages', view: 'list' }
+    if (second === 'map' || second === 'trash') return { name: 'pages', view: second }
+    return UUID.test(second) ? { name: 'page', id: second } : { name: 'not-found' }
+  }
+  if (first === 'automations' && (!second || second === 'history')) return { name: 'automations', view: second ? 'history' : 'recipes' }
+  if (first === 'blueprints' && (!second || second === 'saved')) return { name: 'blueprints', view: second ? 'saved' : 'ready' }
+  if (!second && (first === 'insights' || first === 'settings' || first === 'reset-password')) return { name: first }
+  return { name: 'not-found' }
+}
+
+const pathStore = createStore(window.location.pathname)
+window.addEventListener('popstate', () => pathStore.set(window.location.pathname))
+
+export function navigate(path: string, { replace = false } = {}) {
+  if (path === window.location.pathname && !window.location.search) return
+  window.history[replace ? 'replaceState' : 'pushState'](null, '', path)
+  pathStore.set(window.location.pathname)
+}
+
+export const pagePath = (id: string) => `/pages/${id}`
+export const currentRoute = () => parseRoute(pathStore.get())
+export const usePath = () => useStore(pathStore)
+export const useRoute = (): Route => parseRoute(usePath())

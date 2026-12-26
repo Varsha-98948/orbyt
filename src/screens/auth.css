@@ -1,0 +1,17 @@
+.auth { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: var(--surface); }
+.auth-form { width: 100%; max-width: 27rem; margin: auto; padding: var(--s6) var(--s5); }
+.auth-form h1 + .muted { margin-top: var(--s2); }
+.auth-form .form { margin-top: var(--s5); }
+.auth-form .btn-wide { min-height: 2.5rem; }
+.auth-brand { font-weight: 700; font-size: 1.125rem; letter-spacing: -0.01em; margin-bottom: var(--s6); }
+.auth-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s2) var(--s4); margin-top: var(--s4); }
+.text-button { color: var(--accent); font-weight: 550; min-height: 1.75rem; }
+.text-button:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+.password { position: relative; }
+.password > .text-button { position: absolute; right: 0; top: -0.3rem; font-size: var(--text-sm); }
+.auth-art { background: var(--sunken); display: grid; place-items: center; overflow: hidden; }
+.auth-art svg { width: min(78%, 36rem); }
+.planet { animation: drift linear infinite; }
+@keyframes drift { to { transform: rotate(1turn); } }
+@media (max-width: 52rem) { .auth { grid-template-columns: 1fr; } .auth-art { display: none; } .auth-form { margin-block: 0; } }
+@media (max-width: 52rem) and (min-height: 40rem) { .auth-form { padding-top: 12dvh; } }

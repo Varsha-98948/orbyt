@@ -1,0 +1,100 @@
+import {
+  Bell, CalendarPlus, ChartNoAxesColumn, ExternalLink, FilePlus2, FileText, History, House, LayoutTemplate, Link2, ListPlus, Mic, PanelLeft, Settings, SlidersHorizontal,
+  Sparkle, Trash2, Waypoints, Workflow, type LucideIcon,
+} from 'lucide-react'
+import { customizingStore, openDialog, panelStore } from '../state/ui'
+import { actions, workspaceStore } from '../state/workspace'
+import { currentRoute, navigate } from './router'
+import { TOOLS, openTool } from './tools'
+import { MODES, type Mode } from './types'
+
+/** Everything a person can do from anywhere. The palette, the shortcuts and the menus all use this list. */
+export interface Command {
+  id: string
+  label: string
+  group: 'Create' | 'Go to' | 'Mode' | 'This page' | 'Customise' | 'Open'
+  icon?: LucideIcon
+  mode?: Mode
+  keywords?: string
+  /** Letter or digit pressed with Alt, or with Ctrl/⌘ and Shift. */
+  key?: { alt?: string; ctrlShift?: string }
+  available?: () => boolean
+  run: () => void
+}
+
+const openPageId = () => {
+  const route = currentRoute()
+  return route.name === 'page' && workspaceStore.get().pages.some((p) => p.id === route.id) ? route.id : null
+}
+const onPage = () => openPageId() !== null
+
+export const COMMANDS: Command[] = [
+  { id: 'page:create', label: 'New page', group: 'Create', icon: FilePlus2, keywords: 'note document write', key: { alt: 'N' }, run: () => openDialog({ type: 'new-page' }) },
+  { id: 'task:add-checklist-item', label: 'New task', group: 'Create', icon: ListPlus, keywords: 'todo checklist item', key: { alt: 'T' }, run: () => openDialog({ type: 'new-task', pageId: openPageId() ?? undefined }) },
+  { id: 'task:create-deadline', label: 'New deadline', group: 'Create', icon: CalendarPlus, keywords: 'due date milestone', key: { alt: 'D' }, run: () => openDialog({ type: 'deadline' }) },
+  { id: 'automation:create-recipe', label: 'New recipe', group: 'Create', icon: Workflow, keywords: 'automation workflow routine schedule', run: () => { navigate('/automations'); openDialog({ type: 'recipe' }) } },
+  { id: 'blueprint:create', label: 'Save this setup as a blueprint', group: 'Create', icon: LayoutTemplate, keywords: 'template capture layout', run: () => { navigate('/blueprints/saved'); openDialog({ type: 'blueprint' }) } },
+
+  { id: 'nav:go-dashboard', label: 'Home', group: 'Go to', icon: House, keywords: 'dashboard overview', key: { alt: 'H' }, run: () => navigate('/') },
+  { id: 'nav:pages', label: 'Pages', group: 'Go to', icon: FileText, keywords: 'documents notes list', run: () => navigate('/pages') },
+  { id: 'nav:map', label: 'Page map', group: 'Go to', icon: Waypoints, keywords: 'graph connections links', run: () => navigate('/pages/map') },
+  { id: 'nav:trash', label: 'Trash', group: 'Go to', icon: Trash2, keywords: 'deleted restore', run: () => navigate('/pages/trash') },
+  { id: 'automation:open-view', label: 'Automations', group: 'Go to', icon: Workflow, keywords: 'recipes routines', key: { alt: 'A' }, run: () => navigate('/automations') },
+  { id: 'automation:history', label: 'Automation history', group: 'Go to', icon: Bell, keywords: 'runs log', run: () => navigate('/automations/history') },
+  { id: 'blueprint:open-view', label: 'Blueprints', group: 'Go to', icon: LayoutTemplate, keywords: 'templates layouts', key: { alt: 'B' }, run: () => navigate('/blueprints') },
+  { id: 'workspace:view-analytics', label: 'Insights', group: 'Go to', icon: ChartNoAxesColumn, keywords: 'analytics statistics', key: { ctrlShift: 'A' }, run: () => navigate('/insights') },
+  { id: 'nav:open-settings', label: 'Settings', group: 'Go to', icon: Settings, keywords: 'account preferences password theme', run: () => navigate('/settings') },
+
+  ...MODES.map((mode, i): Command => ({
+    id: `mode:switch-${mode.toLowerCase()}`, label: `Switch to ${mode}`, group: 'Mode', mode, keywords: 'mode change', key: { alt: String(i + 1) },
+    available: () => workspaceStore.get().settings?.active_mode !== mode, run: () => void actions.setMode(mode),
+  })),
+
+  { id: 'page:view-history', label: 'Page history', group: 'This page', icon: History, keywords: 'versions revisions restore', key: { ctrlShift: 'H' }, available: onPage, run: () => openDialog({ type: 'history', pageId: openPageId()! }) },
+  { id: 'page:view-backlinks', label: 'What links here', group: 'This page', icon: Link2, keywords: 'backlinks references mentions', available: onPage, run: () => panelStore.set('references') },
+
+  { id: 'view:customize-dashboard', label: 'Customise home', group: 'Customise', icon: SlidersHorizontal, keywords: 'widgets dashboard layout', run: () => { navigate('/'); customizingStore.set(true) } },
+  { id: 'view:customize-sidebar', label: 'Customise sidebar', group: 'Customise', icon: PanelLeft, keywords: 'navigation sections', run: () => openDialog({ type: 'sidebar' }) },
+  { id: 'assistant:open', label: 'Ask Orbyt', group: 'Open', icon: Sparkle, keywords: 'command assistant type', key: { alt: 'L' }, run: () => openDialog({ type: 'assistant' }) },
+  { id: 'assistant:voice', label: 'Ask Orbyt by voice', group: 'Open', icon: Mic, keywords: 'microphone speak listen', run: () => openDialog({ type: 'assistant', listen: true }) },
+  ...TOOLS.map((tool): Command => ({ id: tool.id, label: tool.label, group: 'Open', icon: ExternalLink, keywords: 'link website external', run: () => void openTool(tool.id) })),
+]
+
+export const runCommand = (id: string) => {
+  const command = COMMANDS.find((c) => c.id === id)
+  if (!command || command.available?.() === false) return false
+  command.run()
+  return true
+}
+
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
+export const MOD = isMac ? '⌘' : 'Ctrl'
+export const shortcutLabel = (c: Command): string[] | null =>
+  c.key?.alt ? [isMac ? '⌥' : 'Alt', c.key.alt] : c.key?.ctrlShift ? [MOD, isMac ? '⇧' : 'Shift', c.key.ctrlShift] : null
+
+const isEditable = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
+
+/** One listener for the whole app, installed once. Dialogs keep their own keys to themselves. */
+export function installShortcuts(): () => void {
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.repeat || workspaceStore.get().status !== 'ready') return
+    const mod = e.ctrlKey || e.metaKey
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      openDialog({ type: 'palette' })
+      return
+    }
+    // e.code, because Alt changes the character on some keyboards.
+    const key = /^(?:Key|Digit)(.)$/.exec(e.code)?.[1]
+    if (!key) return
+    // On a Mac, Option with a letter types a special character.
+    const alt = e.altKey && !mod && !e.shiftKey && !(isMac && isEditable(e.target))
+    const ctrlShift = mod && e.shiftKey && !e.altKey
+    const command = COMMANDS.find((c) => (alt && c.key?.alt === key) || (ctrlShift && c.key?.ctrlShift === key))
+    if (!command || command.available?.() === false) return
+    e.preventDefault()
+    command.run()
+  }
+  window.addEventListener('keydown', onKeyDown)
+  return () => window.removeEventListener('keydown', onKeyDown)
+}

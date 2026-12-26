@@ -1,0 +1,81 @@
+/* Design tokens. Components use these names only, never raw colours or sizes. */
+:root {
+  color-scheme: light dark;
+
+  /* Neutrals: a cool ink scale. */
+  --bg: light-dark(#f3f4f8, #14161d);
+  --surface: light-dark(#ffffff, #1b1e27);
+  --raised: light-dark(#ffffff, #242834);
+  --sunken: light-dark(#eaecf2, #101218);
+  --hover: light-dark(#1c21330d, #dfe5ff0f);
+  --active: light-dark(#1c213317, #dfe5ff1c);
+  --line: light-dark(#dcdfe8, #2d3240);
+  --line-strong: light-dark(#8b91a3, #6c7488);
+  --text: light-dark(#1a1d29, #e9ebf2);
+  --muted: light-dark(#596073, #a4abbd);
+
+  --danger: light-dark(#b3261e, #ff9a8f);
+  --danger-soft: light-dark(#fbe9e7, #3d2023);
+  --warning: light-dark(#8a5300, #f0bd62);
+  --warning-soft: light-dark(#fbf0db, #372b16);
+  --success: light-dark(#1d6f42, #75cf9c);
+  --success-soft: light-dark(#e3f3ea, #18312a);
+
+  /* One colour per mode. The active mode's colour is the accent of the whole app. The four stay apart for colour-blind readers. */
+  --work: light-dark(#06498e, #70a1f2);
+  --personal: light-dark(#9e49b7, #fcb5f9);
+  --study: light-dark(#7a4306, #da8d4a);
+  --projects: light-dark(#057558, #71d6a3);
+  --accent: var(--personal);
+  --on-accent: light-dark(#ffffff, #14161d);
+  --accent-soft: color-mix(in oklab, var(--accent) 13%, var(--surface));
+  --accent-line: color-mix(in oklab, var(--accent) 45%, var(--line));
+
+  --font: 'Schibsted Grotesk Variable', system-ui, 'Segoe UI', 'Noto Sans', sans-serif;
+  --mono: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.25rem;
+
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2rem;
+  --s7: 3rem;
+  --s8: 4rem;
+
+  --radius-s: 5px;
+  --radius: 8px;
+  --radius-l: 12px;
+
+  /* Only things that float above the page cast a shadow. */
+  --shadow: 0 1px 2px light-dark(#1a1d291a, #0000004d), 0 12px 32px -8px light-dark(#1a1d2940, #000000a6);
+
+  --control: 2.125rem;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --fast: 120ms;
+  --slow: 260ms;
+
+  --sidebar: 17rem;
+  --topbar: 3.25rem;
+}
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+[data-mode='Work'] { --accent: var(--work); }
+[data-mode='Personal'] { --accent: var(--personal); }
+[data-mode='Study'] { --accent: var(--study); }
+[data-mode='Projects'] { --accent: var(--projects); }
+
+/* Larger targets where fingers are used. */
+@media (pointer: coarse) {
+  :root { --control: 2.75rem; }
+}
