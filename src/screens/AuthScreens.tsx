@@ -1,19 +1,18 @@
+import { Eye, EyeOff } from 'lucide-react'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { wearTone } from '../lib/modes'
 import { isDesktop, siteUrl } from '../lib/platform'
 import { Link } from '../ui/Link'
 import { authClient, authErrorMessage } from '../lib/auth'
 import { navigate, usePath } from '../lib/router'
 import { useStore } from '../state/feedback'
 import { checkSession, enterWorkspace, leaveWorkspace, sessionStore } from '../state/session'
+import { undress } from '../state/ui'
 import { useWorkspace } from '../state/workspace'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
 import { Field } from '../ui/Field'
-import { Backdrop } from '../ui/Backdrop'
 import { OrbytMark } from '../ui/Mode'
-import { sunlight } from '../ui/sun'
-import { Today } from '../ui/Today'
+import { Desk } from './Desk'
 import './auth.css'
 
 type AuthResult = { error?: { code?: string; message?: string; status?: number } | null }
@@ -54,11 +53,11 @@ function AuthFrame({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.title = 'Orbyt'
   }, [])
-  useLayoutEffect(() => { wearTone('indigo') }, [])
+  useLayoutEffect(undress, [])
   return (
     <div className="auth">
-      <main className="auth-sheet"><p className="auth-brand"><OrbytMark />Orbyt</p><div className="auth-form">{children}</div>{!isDesktop && <p className="auth-more"><Link to="/download">Orbyt for Windows</Link></p>}</main>
-      <aside className="auth-art sky" style={sunlight()} aria-hidden><Backdrop /><p><Today /></p><i className="auth-edge lit" /></aside>
+      <Desk />
+      <main className="auth-sheet"><div className="auth-form"><p className="auth-brand"><OrbytMark />Orbyt</p>{children}</div>{!isDesktop && <p className="auth-more"><Link to="/download">Orbyt for Windows</Link></p>}</main>
     </div>
   )
 }
@@ -79,7 +78,7 @@ function SignForm({ creating, email, setEmail, switchView }: { creating: boolean
   return (
     <>
       <h1>{creating ? 'Create your account' : 'Sign in'}</h1>
-      <p className="muted">{creating ? 'One place for your work, study, projects and everything else.' : 'Pick up where you left off.'}</p>
+      <p className="muted">{creating ? 'Notes, tasks and deadlines, all on one desk.' : 'Your desk is just how you left it.'}</p>
       <form className="form" onSubmit={submitForm}>
         {creating && <Field label="Name"><input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" maxLength={100} /></Field>}
         <Field label="Email"><input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" autoCapitalize="none" /></Field>
@@ -87,15 +86,16 @@ function SignForm({ creating, email, setEmail, switchView }: { creating: boolean
           <Field label="Password" hint={creating ? 'At least 8 characters.' : undefined}>
             <input type={shown ? 'text' : 'password'} required maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={creating ? 'new-password' : 'current-password'} />
           </Field>
-          <button type="button" className="text-button" aria-pressed={shown} onClick={() => setShown((s) => !s)}>{shown ? 'Hide' : 'Show'}<span className="visually-hidden"> password</span></button>
+          <button type="button" className="password-eye" aria-label="Show password" aria-pressed={shown} onClick={() => setShown((s) => !s)}>{shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}</button>
         </div>
+        {!creating && <button type="button" className="text-button auth-forgot" onClick={() => switchView('forgot')}>Forgot your password?</button>}
         {error && <p className="form-error" role="alert">{error}</p>}
         <Button type="submit" variant="primary" className="btn-wide" busy={busy}>{creating ? 'Create account' : 'Sign in'}</Button>
       </form>
-      <div className="auth-links">
-        {!creating && <button type="button" className="text-button" onClick={() => switchView('forgot')}>Forgot your password?</button>}
-        <button type="button" className="text-button" onClick={() => switchView(creating ? 'sign-in' : 'sign-up')}>{creating ? 'I already have an account' : 'Create an account'}</button>
-      </div>
+      <p className="auth-switch">
+        {creating ? 'Been here before?' : 'New to Orbyt?'}
+        <button type="button" className="text-button" onClick={() => switchView(creating ? 'sign-in' : 'sign-up')}>{creating ? 'Sign in instead' : 'Create an account'}</button>
+      </p>
     </>
   )
 }
@@ -127,7 +127,7 @@ function ForgotForm({ email, setEmail, back }: { email: string; setEmail: (v: st
         {error && <p className="form-error" role="alert">{error}</p>}
         <Button type="submit" variant="primary" className="btn-wide" busy={busy}>Send link</Button>
       </form>
-      <div className="auth-links"><button type="button" className="text-button" onClick={back}>Back to sign in</button></div>
+      <p className="auth-switch"><button type="button" className="text-button" onClick={back}>Back to sign in</button></p>
     </>
   )
 }
@@ -183,7 +183,7 @@ export function ResetPasswordScreen({ onDone }: { onDone: () => void }) {
         {error && <p className="form-error" role="alert">{error}</p>}
         <Button type="submit" variant="primary" className="btn-wide" busy={busy}>Save new password</Button>
       </form>
-      <div className="auth-links"><button type="button" className="text-button" onClick={() => { navigate('/', { replace: true }); void checkSession() }}>Cancel</button></div>
+      <p className="auth-switch"><button type="button" className="text-button" onClick={() => { navigate('/', { replace: true }); void checkSession() }}>Cancel</button></p>
     </AuthFrame>
   )
 }

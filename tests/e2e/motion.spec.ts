@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
-import { block, expect, newPage, saved, test } from './support'
+import { block, expect, newPage, saved, signUp, test } from './support'
 
 const centre = async (el: Locator) => {
   const b = (await el.boundingBox())!
@@ -261,10 +261,12 @@ for (const [driver, moves] of [['ANGLE (NVIDIA, NVIDIA GeForce RTX 3060)', true]
       const { getContext } = HTMLCanvasElement.prototype
       HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, options?: object) { return getContext.call(this, kind, { ...options, failIfMajorPerformanceCaveat: false }) } as typeof getContext
     }, driver)
-    await page.goto('/')
+    await signUp(page)
     await expect(page.locator('.backdrop canvas')).toBeAttached()
     const pictures = () => page.evaluate(() => (window as { pictures?: number }).pictures ?? 0)
     await expect.poll(pictures).toBeGreaterThan(0)
+    // The home screen arrives with some movement of its own.
+    await expect.poll(async () => { const was = await pictures(); await page.waitForTimeout(400); return (moves || (await pictures()) === was) }, { timeout: 15_000 }).toBe(true)
     const before = await pictures()
     for (let i = 0; i < 12; i++) await page.mouse.move(200 + i * 30, 300)
     if (moves) await expect.poll(pictures).toBeGreaterThan(before + 3)

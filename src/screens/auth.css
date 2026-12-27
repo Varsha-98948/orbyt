@@ -1,31 +1,43 @@
-.auth { min-height: 100dvh; display: grid; grid-template-columns: minmax(26rem, 5fr) minmax(0, 7fr); background: var(--sky); }
-.auth-sheet { display: flex; flex-direction: column; padding: var(--s6) var(--s7); background: var(--bg); position: relative; z-index: 1; }
-.auth-form { width: 100%; max-width: 25rem; margin: auto; padding: var(--s6) 0; animation: rise 600ms var(--rise); }
-.auth-form h1 { font-size: clamp(2.5rem, 4.4vw, 3.75rem); }
-.auth-form h1 + .muted { margin-top: var(--s3); font-size: var(--text-lg); }
-.auth-form .form { margin-top: var(--s6); gap: var(--s3); }
-.auth-form .btn-wide { min-height: 3.25rem; font-size: var(--text-lg); margin-top: var(--s1); }
-.auth-brand { display: flex; align-items: center; gap: var(--s2); font-family: var(--display); font-weight: 560; font-size: 1.5rem; letter-spacing: -0.02em; }
-.auth-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s2) var(--s4); margin-top: var(--s5); }
-.text-button { font-weight: 550; min-height: 1.5rem; }
-.password { position: relative; }
-.password > .text-button { position: absolute; z-index: 1; right: 0.875rem; top: 1rem; font-size: var(--text-sm); }
-.password .input { padding-right: 3.75rem; }
-
-/* The top of the home screen, waiting. */
-.auth-art { position: relative; isolation: isolate; overflow: hidden; display: grid; place-content: end center; padding-bottom: 46dvh; }
-.auth-art p { display: grid; gap: var(--s2); justify-items: center; text-align: center; font-family: var(--display); font-weight: var(--display-weight); letter-spacing: var(--display-spacing); animation: rise 900ms var(--rise); }
-.auth-art .today-day { font-size: clamp(3rem, 7vw, 6.5rem); }
-.auth-edge { position: absolute; inset: 62% -1rem -2rem; }
-
-@media (max-width: 56rem) {
-  .auth { grid-template-columns: minmax(0, 1fr); grid-template-rows: 13rem 1fr; }
-  .auth-art { grid-row: 1; }
-  .auth-sheet { padding: var(--s5) var(--s5); }
-  .auth-form { margin-block: 0; margin-inline: auto; }
-  .auth-brand { justify-content: center; }
-  .auth-art { place-content: center; padding: 0 0 var(--s5); }
-  .auth-art .today-day { font-size: 2.75rem; }
-  .auth-edge { inset: 100% -1rem -2rem; }
+/* A desk with a sheet of paper on it. It looks the same in every theme, because nobody is signed in to have one yet. */
+.auth {
+  --desk: #08241a; --desk-light: #15523d; --desk-blue: #2b43d6;
+  --bg: #fdfdf9; --surface: #fdfdf9; --text: #14211b; --muted: #56635c; --accent: var(--desk-blue); --line: #14211b1f; --line-strong: #14211b66;
+  position: relative; isolation: isolate; min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; justify-items: center; align-items: center; padding: var(--s5) var(--s4) 0; overflow: clip; background: var(--desk); color: var(--text);
 }
-@media (max-height: 34rem) and (max-width: 56rem) { .auth { grid-template-rows: 6rem 1fr; } }
+/* The desk stays in reach around the sheet. */
+.auth-sheet { display: contents; }
+.auth-form { position: relative; z-index: 1; width: 100%; max-width: 25rem; padding: 2.125rem; border-radius: 1.5rem; background: var(--bg); box-shadow: 0 2px 3px #0005, 0 50px 80px -20px #000c; animation: auth-sheet 900ms cubic-bezier(0.22, 0.8, 0.3, 1); }
+@keyframes auth-sheet { from { opacity: 0; translate: 0 0.75rem; } }
+.auth-brand { display: flex; align-items: center; gap: 0.4375rem; margin-bottom: var(--s5); font: 560 1.25rem/1 'Bodoni Moda Variable', serif; letter-spacing: -0.02em; }
+.auth-form h1 { font: 600 2.375rem/1.05 'Newsreader Variable', serif; letter-spacing: -0.035em; text-wrap: balance; }
+.auth-form h1 + .muted { margin-top: var(--s2); }
+.auth-form .form { margin-top: var(--s5); gap: var(--s3); }
+.auth-form .input { border: 0; border-radius: 0.875rem; background: #eff1e9; box-shadow: inset 0 0 0 1px #14211b85; color: var(--text); }
+.auth-form .input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.auth-form .btn { border: 0; border-radius: 0.875rem; background: #e6eae0; color: var(--text); }
+.auth-form .btn-primary { background: var(--desk-blue); color: #fff; }
+.auth-form .btn-primary:hover { background: #2238bd; }
+.auth-form .btn-wide { min-height: 3.375rem; font-size: 1.0625rem; font-weight: 650; }
+.auth-form .form-error { background: #fde4e4; color: #9d1520; animation: auth-no 420ms var(--ease); }
+@keyframes auth-no { 20%, 60% { translate: -5px 0; } 40%, 80% { translate: 5px 0; } }
+.auth-switch { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 0.375rem; margin-top: var(--s5); color: var(--muted); }
+.auth-more { position: relative; z-index: 1; padding: var(--s4) 0; font-size: var(--text-sm); }
+.auth-more a { color: #cfe6d8; }
+.text-button { font-weight: 550; min-height: 1.5rem; }
+.auth-forgot { justify-self: end; margin: -0.125rem 0 var(--s1); font-size: var(--text-sm); }
+.password { position: relative; }
+.password-eye { position: absolute; z-index: 1; right: 0.375rem; top: 0.375rem; display: grid; place-items: center; width: 2.625rem; height: 2.625rem; border-radius: 50%; color: var(--muted); transition: color var(--fast) var(--ease), scale 380ms var(--spring); }
+.password-eye:hover { color: var(--text); }
+.password-eye:active { scale: 0.86; }
+.password-eye svg { width: 1.25rem; height: 1.25rem; }
+.password .input { padding-right: 3.25rem; }
+
+@media (max-width: 50rem) {
+  .auth { align-items: end; padding: 0 var(--s3); }
+  .auth-form { padding: 1.5rem; }
+  .auth-brand { margin-bottom: var(--s4); }
+  .auth-form h1 { font-size: 2rem; }
+  .auth-form .form { margin-top: var(--s4); }
+  .auth-switch { margin-top: var(--s4); }
+  .auth-more { padding: var(--s3) 0; }
+}

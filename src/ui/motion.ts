@@ -99,7 +99,7 @@ export function useReveal<T extends HTMLElement>(key: unknown = null) {
   return ref
 }
 
-/** Main buttons lean a little towards a mouse that comes near. */
+/** Main buttons lean a little towards a mouse that comes near. Ones as wide as their form stay in line with it. */
 export function installMagnets() {
   if (!query('(hover: hover) and (pointer: fine)')?.matches) return
   const REACH = 26
@@ -115,7 +115,7 @@ export function installMagnets() {
     queued = false
     if (still()) return release()
     let found: HTMLElement | null = null
-    for (const el of document.querySelectorAll<HTMLElement>('.btn-primary:not(:disabled)')) {
+    for (const el of document.querySelectorAll<HTMLElement>('.btn-primary:not(:disabled, .btn-wide)')) {
       const r = el.getBoundingClientRect()
       const [dx, dy] = (el.style.translate || '0 0').split(' ').map(parseFloat)
       const fromX = x - (r.left - dx + r.width / 2)

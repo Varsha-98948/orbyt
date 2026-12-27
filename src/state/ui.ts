@@ -52,15 +52,32 @@ const readTheme = (): Theme => {
 }
 export const themeStore = createStore<Theme>(readTheme())
 const deviceIsLight = window.matchMedia?.('(prefers-color-scheme: light)')
+let undressed = false
 /** Writes the choice onto the document. The styles only ever see dark or light. */
 export function applyTheme() {
   const root = document.documentElement
+  if (undressed) {
+    root.dataset.look = 'paper'
+    root.dataset.theme = 'light'
+    wearStyle({})
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#08241a')
+    return
+  }
   const theme = themeStore.get()
   root.dataset.look = lookStore.get()
   root.dataset.theme = theme === 'system' ? (deviceIsLight?.matches ? 'light' : 'dark') : theme
   wearStyle(styleStore.get())
   // The browser’s own bar, on phones.
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--f-bg').trim())
+}
+/** The sign-in screens have one look of their own. Returns how to put the person's theme back on. */
+export function undress() {
+  undressed = true
+  applyTheme()
+  return () => {
+    undressed = false
+    applyTheme()
+  }
 }
 deviceIsLight?.addEventListener('change', () => applyTheme())
 export function setTheme(theme: Theme) {

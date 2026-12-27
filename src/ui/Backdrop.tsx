@@ -102,7 +102,7 @@ function start(canvas: HTMLCanvasElement, scene: string, { small }: { small: boo
     // Far off the left edge when there are none.
     gl.uniform1f(at.words, (document.querySelector('.shell .today > div')?.getBoundingClientRect().right ?? -999) - from.left)
     // The scene stands on the edge of the page.
-    const edge = document.querySelector('.shell .home-board, .auth-edge')?.getBoundingClientRect().top ?? document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? height
+    const edge = document.querySelector('.shell .home-board')?.getBoundingClientRect().top ?? document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? height
     gl.uniform1f(at.ground, edge - from.top)
     gl.uniform3fv(at.trail, trail)
     for (const name of Object.keys(COLORS) as ColorName[]) gl.uniform3f(at[name], ...colors[name])
