@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { guardUnsavedText } from './editor/pageDocument'
 import { installShortcuts } from './lib/commands'
 import { navigate, useRoute } from './lib/router'
+import LinkedPageScreen from './screens/LinkedPageScreen'
 import { AuthScreen, ExpiredSessionDialog, ResetPasswordScreen } from './screens/AuthScreens'
 import { ErrorBoundary } from './shell/ErrorBoundary'
 import { Shell } from './shell/Shell'
@@ -36,6 +37,7 @@ function Content() {
   const route = useRoute()
 
   if (route.name === 'reset-password') return <ResetPasswordScreen onDone={() => { navigate('/', { replace: true }); void checkSession() }} />
+  if (route.name === 'linked-page') return <LinkedPageScreen token={route.token} />
   if (session.status === 'signed-out') return <AuthScreen />
   if (session.status === 'unavailable') return <StartError message="Orbyt can’t reach the sign-in service. Check your connection, then try again." onRetry={() => void checkSession()} />
   if (session.status === 'checking') return <StartSkeleton />

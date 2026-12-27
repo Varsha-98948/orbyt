@@ -2,10 +2,11 @@ import { api } from '../lib/api'
 import { ApiError, errorMessage } from '../lib/http'
 import { currentRoute, navigate, pagePath } from '../lib/router'
 import type {
-  Blueprint, DashboardLayout, Deadline, InterfaceSettings, Mode, Page, Recipe, SidebarSection, Task, User, Workspace,
+  DashboardLayout, Deadline, InterfaceSettings, Mode, ModeInfo, Page, Recipe, SharedPage, SidebarSection, Task, User, Workspace,
 } from '../lib/types'
 import { documents } from '../editor/pageDocument'
 import { createStore, toast, toastError, useStore } from './feedback'
+import { pulse } from './ui'
 
 /** Everything loaded about the signed-in user's workspace, and the actions that change it. */
 export interface WorkspaceState {
@@ -18,10 +19,12 @@ export interface WorkspaceState {
   tasks: Task[]
   deadlines: Deadline[]
   recipes: Recipe[]
-  blueprints: Blueprint[]
+  modes: ModeInfo[]
+  /** Pages other people shared with this user. */
+  shared: SharedPage[]
 }
 
-const empty = { status: 'loading', pages: [], tasks: [], deadlines: [], recipes: [], blueprints: [] } as unknown as WorkspaceState
+const empty = { status: 'loading', pages: [], tasks: [], deadlines: [], recipes: [], modes: [], shared: [] } as unknown as WorkspaceState
 
 export const workspaceStore = createStore<WorkspaceState>(empty)
 export const useWorkspace = () => useStore(workspaceStore)
@@ -34,6 +37,7 @@ export const useStoredRenames = () => useStore(renamesStore)
 const patch = (changes: Partial<WorkspaceState>) => workspaceStore.set((s) => ({ ...s, ...changes }))
 
 documents.onSaved = (pageId, preview) => {
+  if (get().shared.some((p) => p.id === pageId)) return patch({ shared: get().shared.map((p) => (p.id === pageId ? { ...p, content: preview, updated_at: new Date().toISOString() } : p)) })
   patch({ pages: get().pages.map((p) => (p.id === pageId ? { ...p, content: preview, updated_at: new Date().toISOString() } : p)) })
   scheduleTaskRefresh()
 }
@@ -56,9 +60,9 @@ async function bootstrap() {
 export async function loadWorkspace() {
   patch({ status: 'loading', error: undefined })
   try {
-    const { user, workspace, settings, pages, tasks, deadlines, recipes, blueprints } = await bootstrap()
+    const { user, workspace, settings, pages, tasks, deadlines, recipes, modes, shared } = await bootstrap()
     documents.setUser(user.id)
-    workspaceStore.set({ status: 'ready', user, workspace, settings, pages, tasks, deadlines, recipes, blueprints })
+    workspaceStore.set({ status: 'ready', user, workspace, settings, pages, tasks, deadlines, recipes, modes, shared })
   } catch (err) {
     patch({ status: 'error', error: errorMessage(err) })
   }
@@ -75,7 +79,7 @@ const loaders = {
   tasks: () => api.tasks.list(),
   deadlines: () => api.deadlines.list(),
   recipes: () => api.recipes.list(),
-  blueprints: () => api.blueprints.list(),
+  shared: () => api.sharing.withMe(),
 }
 type Kind = keyof typeof loaders
 const latest: Partial<Record<Kind, number>> = {}
@@ -114,6 +118,14 @@ async function optimistic<T>(changes: Partial<WorkspaceState>, work: () => Promi
   }
 }
 
+/** Someone else can rename a shared page while it is open here. */
+documents.onTitle = (pageId, title) => {
+  const rename = <T extends { id: string; title: string }>(list: T[]) => (list.some((p) => p.id === pageId && p.title !== title) ? list.map((p) => (p.id === pageId ? { ...p, title } : p)) : list)
+  const { pages, shared } = get()
+  const next = { pages: rename(pages), shared: rename(shared) }
+  if (next.pages !== pages || next.shared !== shared) patch(next)
+}
+
 const replacePage = (page: Page) => patch({ pages: get().pages.map((p) => (p.id === page.id ? { ...p, ...page } : p)) })
 
 export const dashboardFor = (settings: InterfaceSettings, mode: Mode): DashboardLayout =>
@@ -124,6 +136,40 @@ export const actions = {
     const { settings } = get()
     if (settings.active_mode === mode) return
     await optimistic({ settings: { ...settings, active_mode: mode } }, () => api.settings.setMode(mode))
+  },
+
+  // Modes. These throw, so that a form can show what is wrong next to the field.
+  async createMode(mode: ModeInfo, { open = true } = {}) {
+    const { modes } = await api.modes.create(mode)
+    patch({ modes })
+    if (open) await actions.setMode(modes.find((m) => m.name.toLowerCase() === mode.name.trim().replace(/\s+/g, ' ').toLowerCase())?.name ?? get().settings.active_mode)
+  },
+  async updateMode(name: Mode, changes: Partial<ModeInfo>) {
+    patch(await api.modes.update(name, changes))
+    if (changes.name && changes.name !== name) await refresh('pages', 'tasks', 'deadlines', 'recipes')
+  },
+  async deleteMode(name: Mode) {
+    patch(await api.modes.remove(name))
+    await refresh('pages', 'tasks', 'deadlines', 'recipes')
+    toast(`Deleted ${name}. Everything in it is now in Personal.`)
+  },
+  async orderModes(modes: ModeInfo[]) {
+    await optimistic({ modes }, () => api.modes.order(modes.map((m) => m.name)))
+  },
+
+  // Sharing
+  setPageShared: (id: string, shared: boolean) => patch({ pages: get().pages.map((p) => (p.id === id ? { ...p, shared } : p)) }),
+  async updateSharedPage(id: string, changes: { title?: string; icon?: string }) {
+    const shared = get().shared.map((p) => (p.id === id ? { ...p, ...changes } : p))
+    return Boolean(await optimistic({ shared }, () => api.pages.update(id, changes)))
+  },
+  async leaveSharedPage(page: SharedPage) {
+    await documents.peek(page.id)?.flush()
+    const shared = get().shared.filter((p) => p.id !== page.id)
+    if (await optimistic({ shared }, () => api.sharing.leave(page.id))) {
+      navigate('/pages', { replace: true })
+      toast(`“${page.title}” is off your list`)
+    }
   },
 
   // Pages
@@ -190,6 +236,7 @@ export const actions = {
   async toggleTask(task: Task) {
     const checked = !task.properties.checked
     const tasks = get().tasks.map((t) => (t.id === task.id ? { ...t, properties: { ...t.properties, checked } } : t))
+    if (checked) pulse(!tasks.some((t) => t.page_mode === task.page_mode && !t.properties.checked))
     // An unsaved edit to the same page must reach the server first.
     const doc = documents.peek(task.page_id)
     await doc?.flush()
@@ -216,6 +263,7 @@ export const actions = {
   async toggleDeadline(deadline: Deadline) {
     const status: Deadline['status'] = deadline.status === 'pending' ? 'completed' : 'pending'
     const deadlines = get().deadlines.map((d) => (d.id === deadline.id ? { ...d, status } : d))
+    if (status === 'completed') pulse(!deadlines.some((d) => d.mode === deadline.mode && d.status === 'pending'))
     await optimistic({ deadlines }, () => api.deadlines.update(deadline.id, { status }))
   },
   async deleteDeadline(deadline: Deadline) {
@@ -261,7 +309,7 @@ export const actions = {
   },
   setUser: (user: User) => patch({ user }),
 
-  // Recipes and blueprints
+  // Recipes
   async runRecipe(recipe: Pick<Recipe, 'id' | 'name'>) {
     await documents.flushAll()
     const result = await api.recipes.run(recipe.id)
@@ -276,10 +324,4 @@ export const actions = {
     patch({ recipes: rest.some((r) => r.id === recipe.id) ? rest.map((r) => (r.id === recipe.id ? { ...r, ...recipe } : r)) : [recipe, ...rest] })
   },
   removeRecipe: (id: string) => patch({ recipes: get().recipes.filter((r) => r.id !== id) }),
-  upsertBlueprint: (blueprint: Blueprint) => patch({ blueprints: [blueprint, ...get().blueprints.filter((b) => b.id !== blueprint.id)] }),
-  removeBlueprint: (id: string) => patch({ blueprints: get().blueprints.filter((b) => b.id !== id) }),
-  applied(settings: InterfaceSettings, pages: Page[]) {
-    patch({ settings, pages: [...get().pages, ...pages] })
-    if (pages.length) void refresh('tasks')
-  },
 }

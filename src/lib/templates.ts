@@ -1,10 +1,10 @@
-import type { BlueprintConfig, Mode, RecipeDraft, SidebarSection } from './types'
+import type { Mode, RecipeDraft } from './types'
 
 /** Ready-made recipes. */
 export const RECIPE_TEMPLATES: RecipeDraft[] = [
   {
     name: 'Morning Work Setup',
-    description: 'Switches to Work, opens GitHub and starts today’s stand-up note.',
+    description: 'Switches mode, opens GitHub and starts today’s stand-up note.',
     mode: 'Work', enabled: true, trigger_type: 'manual', trigger_config: {}, conditions: [], failure_policy: 'stop',
     actions: [
       { action_id: 'mode:switch', params: { target_mode: 'Work' } },
@@ -33,75 +33,13 @@ export const RECIPE_TEMPLATES: RecipeDraft[] = [
   },
 ]
 
-const section = (id: string, label: string, visible = true): SidebarSection => ({ id, label, visible })
-
-export interface Preset {
-  name: string
-  description: string
-  target_mode: Mode
-  config: BlueprintConfig
+/** The same recipe for someone whose modes have other names. */
+export function forModes(recipe: RecipeDraft, modes: Mode[], active: Mode): RecipeDraft {
+  const own = (mode: Mode) => (modes.includes(mode) ? mode : active)
+  return {
+    ...recipe, mode: own(recipe.mode),
+    actions: recipe.actions.map((a) => ({
+      ...a, params: { ...a.params, ...(a.params.mode ? { mode: own(String(a.params.mode)) } : {}), ...(a.params.target_mode ? { target_mode: own(String(a.params.target_mode)) } : {}) },
+    })),
+  }
 }
-
-/** Ready-made blueprints. */
-export const BLUEPRINT_PRESETS: Preset[] = [
-  {
-    name: 'Executive Work Dashboard',
-    description: 'Deadlines first, then a longer task list and the pages you touched last.',
-    target_mode: 'Work',
-    config: {
-      dashboard_layout: {
-        widgets: [
-          { id: 'w-deadlines', type: 'deadlines', title: 'Deadlines', enabled: true, settings: {} },
-          { id: 'w-tasks', type: 'tasks', title: 'Tasks', enabled: true, settings: { limit: 8 } },
-          { id: 'w-recent', type: 'recent_pages', title: 'Recent pages', enabled: true, settings: { limit: 6 } },
-        ],
-      },
-      sidebar_preferences: {
-        sections: [
-          section('nav_home', 'Home'), section('nav_pages', 'Pages'), section('quick_pinned', 'Pinned'), section('nav_automations', 'Automations'),
-          section('nav_blueprints', 'Blueprints'), section('pages_tree', 'Page tree', false), section('nav_analytics', 'Insights'), section('nav_settings', 'Settings'),
-        ],
-      },
-    },
-  },
-  {
-    name: 'Research & Knowledge Lab',
-    description: 'Pinned references at the top, with recent notes and a short reading list.',
-    target_mode: 'Study',
-    config: {
-      dashboard_layout: {
-        widgets: [
-          { id: 'w-pinned', type: 'pinned_pages', title: 'Core references', enabled: true, settings: {} },
-          { id: 'w-recent', type: 'recent_pages', title: 'Recent notes', enabled: true, settings: { limit: 8 } },
-          { id: 'w-tasks', type: 'tasks', title: 'Reading list', enabled: true, settings: { limit: 5 } },
-        ],
-      },
-      sidebar_preferences: {
-        sections: [
-          section('nav_home', 'Home'), section('pages_tree', 'Knowledge tree'), section('quick_pinned', 'Essential papers'), section('nav_pages', 'Pages'),
-          section('nav_automations', 'Automations', false), section('nav_blueprints', 'Blueprints'), section('nav_analytics', 'Insights', false), section('nav_settings', 'Settings'),
-        ],
-      },
-    },
-  },
-  {
-    name: 'Engineering Systems Command',
-    description: 'Project pages up front, followed by releases and the open backlog.',
-    target_mode: 'Projects',
-    config: {
-      dashboard_layout: {
-        widgets: [
-          { id: 'w-shortcuts', type: 'project_shortcuts', title: 'Project pages', enabled: true, settings: {} },
-          { id: 'w-deadlines', type: 'deadlines', title: 'Releases', enabled: true, settings: {} },
-          { id: 'w-tasks', type: 'tasks', title: 'Backlog', enabled: true, settings: {} },
-        ],
-      },
-      sidebar_preferences: {
-        sections: [
-          section('nav_home', 'Dashboard'), section('nav_pages', 'Architecture docs'), section('pages_tree', 'Page tree'), section('quick_pinned', 'Pinned'),
-          section('nav_automations', 'Automations'), section('nav_blueprints', 'Blueprints'), section('nav_analytics', 'Insights'), section('nav_settings', 'Settings'),
-        ],
-      },
-    },
-  },
-]

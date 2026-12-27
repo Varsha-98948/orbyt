@@ -3,11 +3,14 @@
 .setting-body { display: grid; gap: var(--s5); }
 .inline-form { display: flex; gap: var(--s2); align-items: flex-start; flex-wrap: wrap; }
 .inline-form .field { flex: 1 1 14rem; }
-/* Lines the button up with the field, below its label. */
-.inline-form .btn { margin-top: 1.47rem; }
+/* Centres the button on the field. */
+.inline-form .btn { margin-top: calc((3.375rem - var(--control)) / 2); }
 .setting-line { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); }
 .setting-line p { color: var(--muted); }
-.verify { display: grid; gap: var(--s3); justify-items: start; padding: var(--s4); border-radius: var(--radius); background: var(--accent-soft); }
+.verify { display: grid; gap: var(--s3); justify-items: start; padding: var(--s4); border-radius: var(--radius-l); background: var(--accent-soft); }
 .verify .inline-form { width: 100%; }
 .btn.is-danger { color: var(--danger); }
 @media (max-width: 60rem) { .setting { grid-template-columns: minmax(0, 1fr); padding: var(--s5) 0; } }
+.mode-list { gap: 0; }
+.mode-list li { min-height: 2.75rem; }
+.mode-list strong { flex: 1; font-weight: 550; padding-left: var(--s1); }

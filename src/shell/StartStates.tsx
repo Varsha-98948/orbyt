@@ -1,11 +1,11 @@
 import { signOut } from '../state/session'
 import { Button } from '../ui/Button'
-import { ModeGlyph } from '../ui/Mode'
+import { OrbytMark } from '../ui/Mode'
 
 export function StartSkeleton() {
   return (
-    <div className="start" role="status" aria-label="Opening your workspace">
-      <ModeGlyph mode="Personal" className="start-glyph" />
+    <div className="start sky" role="status" aria-label="Opening your workspace">
+      <OrbytMark className="start-glyph" />
     </div>
   )
 }

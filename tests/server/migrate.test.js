@@ -56,6 +56,7 @@ describe('migrations', () => {
     expect(rows).toEqual([{ content: 'first', position: 0 }, { content: 'same position', position: 1 }, { content: 'last', position: 2 }]);
     const pages = (await pg.query('SELECT title, mode, revision FROM public.workspace_pages ORDER BY title')).rows;
     expect(pages).toEqual([{ title: 'Kept page', mode: 'Work', revision: 0 }, { title: 'Odd mode', mode: 'Personal', revision: 0 }]);
+    expect((await pg.query('SELECT name FROM public.workspace_modes ORDER BY position')).rows.map((r) => r.name)).toEqual(['Work', 'Personal', 'Study', 'Projects']);
     expect((await pg.query('SELECT name, onboarded_at IS NOT NULL AS seen FROM public.workspaces')).rows).toEqual([{ name: 'Kept', seen: true }]);
   });
 

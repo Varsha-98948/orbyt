@@ -2,8 +2,10 @@ import { HttpError, Router, createRateLimiter, describeError, newRequestId, read
 import { workspaceRoutes } from './routes/workspace.js';
 import { pageRoutes } from './routes/pages.js';
 import { itemRoutes } from './routes/items.js';
+import { modeRoutes } from './routes/modes.js';
+import { sharingRoutes } from './routes/sharing.js';
 import { recipeRoutes } from './routes/recipes.js';
-import { blueprintRoutes } from './routes/blueprints.js';
+import { readLinkedPage } from './services/sharing.js';
 
 /**
  * Builds the API request handler.
@@ -21,8 +23,9 @@ export function createApi({ db, authenticate, logger, scheduler, now = () => new
   workspaceRoutes(router);
   pageRoutes(router);
   itemRoutes(router);
+  modeRoutes(router);
+  sharingRoutes(router);
   recipeRoutes(router);
-  blueprintRoutes(router);
 
   const limitUser = createRateLimiter({ limit: limits.perUser ?? 300, windowMs: 60_000 });
   const limitClient = createRateLimiter({ limit: limits.perClient ?? 600, windowMs: 60_000 });
@@ -35,6 +38,8 @@ export function createApi({ db, authenticate, logger, scheduler, now = () => new
 
     const started = performance.now();
     const requestId = newRequestId();
+    // A shared link is a key, and a mode's name is the user's own text. Neither belongs in the logs.
+    const logPath = target.pathname.replace(/^(\/api\/shared\/|\/api\/workspace\/modes\/).*/, '$1:name').replace(/[0-9a-f-]{36}/gi, ':id');
     res.setHeader('X-Request-Id', requestId);
     let userId;
     try {
@@ -57,6 +62,14 @@ export function createApi({ db, authenticate, logger, scheduler, now = () => new
       const waitClient = limitClient(client);
       if (waitClient) throw refuse(waitClient);
 
+      // The only content that can be read without signing in.
+      const linked = /^\/api\/shared\/([^/]+)$/.exec(target.pathname);
+      if (linked && req.method === 'GET') {
+        res.setHeader('X-Robots-Tag', 'noindex');
+        sendJson(res, 200, { ok: true, page: await readLinkedPage(db, linked[1]) });
+        return true;
+      }
+
       const user = await authenticate(req);
       userId = user.id;
       const waitUser = limitUser(user.id);
@@ -73,7 +86,7 @@ export function createApi({ db, authenticate, logger, scheduler, now = () => new
       sendJson(res, status, { ok: true, ...data });
     } catch (err) {
       const { status, body, log } = toErrorResponse(err);
-      if (log) logger.error('request failed', { requestId, method: req.method, path: target.pathname, userId, ...describeError(err) });
+      if (log) logger.error('request failed', { requestId, method: req.method, path: logPath, userId, ...describeError(err) });
       if (res.headersSent) {
         res.destroy();
       } else {
@@ -83,7 +96,7 @@ export function createApi({ db, authenticate, logger, scheduler, now = () => new
     } finally {
       const ms = Math.round(performance.now() - started);
       if (target.pathname !== '/api/health') {
-        logger.info('request', { requestId, method: req.method, path: target.pathname.replace(/[0-9a-f-]{36}/gi, ':id'), status: res.statusCode, ms });
+        logger.info('request', { requestId, method: req.method, path: logPath, status: res.statusCode, ms });
       }
     }
     return true;

@@ -1,27 +1,32 @@
 /* Pages */
-.filters { display: flex; gap: var(--s2); margin-bottom: var(--s3); }
-.filters select { width: auto; flex: none; }
-.filter-text { position: relative; flex: 1; min-width: 0; }
+.filters { display: flex; gap: var(--s2); margin-bottom: var(--s3); align-items: center; }
+.filters select { width: auto; flex: none; border-radius: var(--pill); }
+/* The search field is small until it is used, then takes the room it needs. */
+.filter-text { position: relative; flex: 0 1 13rem; min-width: 0; margin-right: auto; transition: flex-basis var(--travel) var(--spring); }
+.filter-text:is(:focus-within, :has(input:not(:placeholder-shown))) { flex-basis: 34rem; }
 .filter-text svg { position: absolute; left: var(--s3); top: 50%; translate: 0 -50%; width: 1rem; height: 1rem; color: var(--muted); pointer-events: none; }
-.filter-text .input { padding-left: 2.25rem; }
-.page-row { display: flex; align-items: center; gap: var(--s3); min-height: 3.5rem; }
+.filter-text .input { padding-left: 2.375rem; border-radius: var(--pill); }
+.page-row { display: flex; align-items: center; gap: var(--s3); min-height: 3.75rem; padding-inline: var(--s3); margin-inline: calc(-1 * var(--s3)); border-radius: var(--radius); transition: background-color var(--fast) var(--ease); }
+.row-list > .swipe, .row-list > .page-row { border: 0; }
+@media (hover: hover) { .page-row:hover { background: var(--hover); } }
+.page-row .page-icon { width: 2.25rem; height: 2.25rem; font-size: 1.0625rem; display: grid; place-items: center; border-radius: var(--radius); background: var(--hover); }
 .page-row > a { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s3); padding: var(--s2) 0; color: var(--text); text-decoration: none; }
-.page-row > a:hover strong { text-decoration: underline; text-underline-offset: 0.2em; text-decoration-color: var(--accent); }
 .page-row-text { flex: 1; min-width: 0; }
 .page-row-text strong, .page-row-text small { display: block; }
-.page-row-text strong { font-weight: 600; }
+.page-row-text strong { font-weight: 550; }
 .page-row small { color: var(--muted); font-size: var(--text-sm); }
 .page-row .mode-tag { width: 5.5rem; }
 .page-row-time { width: 5.5rem; }
 .page-row .pinned { width: 0.875rem; height: 0.875rem; color: var(--accent); }
 .page-row .nest { width: 1rem; height: 1rem; color: var(--line-strong); margin-right: calc(-1 * var(--s2)); }
 
-.map { border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface); overflow: auto; }
+.map { --ground: var(--sky-deep); color-scheme: dark; border-radius: var(--radius-l); background: var(--ground); box-shadow: inset 0 0 0 1px var(--line); overflow: auto; }
 .map svg { display: block; width: 100%; margin: 0 auto; }
-.map line { stroke: var(--line-strong); stroke-width: 1.2; opacity: 0.6; transition: opacity var(--fast); }
-.map line.is-near { stroke: var(--text); opacity: 1; }
-.map text { fill: var(--text); font-size: 13px; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
-.map a { transition: opacity var(--fast); outline-offset: 0; }
+.map line { stroke: var(--text); stroke-width: 1; opacity: 0.28; transition: opacity var(--fast); }
+.map line.is-near { opacity: 1; stroke-width: 2; }
+.map text { fill: var(--text); font-weight: 500; font-size: 13px; paint-order: stroke; stroke: var(--ground); stroke-width: 4px; stroke-linejoin: round; }
+.map a { transition: opacity var(--fast); outline: none; }
+.map a:focus-visible circle:first-of-type { stroke: #fff; stroke-width: 2.5; }
 .map .is-far { opacity: 0.2; }
 .map-legend { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); margin-bottom: var(--s3); font-size: var(--text-sm); }
 .map-legend .muted { flex: 1 1 16rem; }
@@ -31,40 +36,41 @@
 
 /* Recipes */
 .recipes { display: grid; gap: var(--s3); }
-.recipe { padding: var(--s4); border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface); display: grid; gap: var(--s3); }
-.recipe.is-off { background: none; }
+.recipe { padding: var(--s5); border-radius: var(--radius-l); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); display: grid; gap: var(--s4); }
+.recipe.is-off { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.recipe h2 { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.015em; line-height: 1.2; }
 .recipe-head { display: flex; align-items: flex-start; gap: var(--s3); }
 .recipe-head .switch { margin-top: 0.15rem; }
 .recipe-name { flex: 1; min-width: 0; }
 .recipe-name p { color: var(--muted); }
-.recipe-steps { display: flex; flex-wrap: wrap; gap: var(--s1) 0; margin-left: 2.875rem; }
-.recipe-steps li { display: flex; align-items: center; }
-.recipe-steps li + li::before { content: '→'; margin: 0 var(--s2); color: var(--muted); }
+/* Steps are stops along one line. */
+.recipe-steps { margin-left: 3.25rem; }
+.recipe-steps li { position: relative; padding: 0 0 var(--s3) 1.5rem; font-weight: 500; }
+.recipe-steps li:last-child { padding-bottom: 0; }
+.recipe-steps li::before { content: ''; position: absolute; left: 0; top: 0.45em; width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--accent); }
+.recipe-steps li:not(:last-child)::after { content: ''; position: absolute; left: calc(0.21875rem - 0.5px); top: 1.35em; bottom: -0.2em; width: 1px; background: var(--line-strong); }
+.is-off .recipe-steps li::before { background: var(--line-strong); }
 .is-off .recipe-steps, .is-off h2 { color: var(--muted); }
-.recipe-facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); margin-left: 2.875rem; font-size: var(--text-sm); color: var(--muted); }
+.recipe-facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); margin-left: 3.25rem; font-size: var(--text-sm); color: var(--muted); }
 .recipe-facts > span { display: inline-flex; align-items: center; gap: 0.35rem; }
 .recipe-facts svg:not(.glyph) { width: 0.9375rem; height: 0.9375rem; }
-.templates { margin-top: var(--s6); }
-.templates h2 { margin-bottom: var(--s2); }
+.templates { margin-top: var(--s7); }
+.templates h2 { font-size: var(--text-xl); font-weight: 600; letter-spacing: -0.015em; margin-bottom: var(--s2); }
 .template { display: flex; align-items: center; gap: var(--s4); padding: var(--s3) 0; }
 .template > div { flex: 1; min-width: 0; }
 .template p { color: var(--muted); }
 .run summary { display: flex; align-items: center; gap: var(--s3); min-height: 2.75rem; cursor: pointer; list-style: none; }
 .run summary::-webkit-details-marker { display: none; }
-.run summary:hover strong { text-decoration: underline; text-underline-offset: 0.2em; }
+.run summary:hover strong { color: var(--accent); }
 .run summary strong { flex: 1; font-weight: 600; }
 .run summary .badge { width: 5rem; justify-content: center; }
 .run time { color: var(--muted); font-size: var(--text-sm); }
 .run-body { display: grid; gap: var(--s3); padding: var(--s2) 0 var(--s4) 5.75rem; }
 
-/* Blueprints */
-.blueprints { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); gap: var(--s6) var(--s5); }
-.blueprint { display: flex; flex-direction: column; gap: var(--s2); }
-.blueprint .setup { height: 12rem; margin-bottom: var(--s1); }
-.blueprint-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s2); }
-.blueprint > p { color: var(--muted); }
-.blueprint-foot { display: flex; align-items: center; gap: var(--s2) var(--s3); font-size: var(--text-sm); margin-top: auto; padding-top: var(--s1); }
-.blueprint-foot .btn { margin-left: auto; }
+.shared-list { margin-top: var(--s7); }
+.shared-list h2 { margin-bottom: var(--s2); font-size: var(--text-xl); letter-spacing: -0.015em; }
+.shared-by { flex: none; max-width: 12rem; color: var(--muted); font-size: var(--text-sm); }
+.shared-note { margin-top: var(--s6); }
 
 @media (max-width: 48rem) {
   .filters { flex-wrap: wrap; }
@@ -75,9 +81,6 @@
   .page-row-time { display: none; }
   .recipe-head { flex-wrap: wrap; }
   .recipe-steps, .recipe-facts { margin-left: 0; }
-  .recipe-steps { display: grid; list-style: decimal; padding-left: 1.25rem; }
-  .recipe-steps li { display: list-item; }
-  .recipe-steps li + li::before { display: none; }
   .recipe-name { flex-basis: calc(100% - 4rem); }
   .run summary { flex-wrap: wrap; gap: var(--s1) var(--s3); padding: var(--s2) 0; }
   .run summary > .muted { display: none; }

@@ -34,6 +34,10 @@ export const test = base.extend<{ email: string }>({
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('console', (m) => { if (m.type() === 'error' && /Content Security Policy|React|Minified/.test(m.text())) errors.push(m.text()) })
     const email = await signUp(page)
+    // Several modes, as most people will have.
+    await page.request.post('/__test/modes', { data: { email } })
+    await page.reload()
+    await expect(page.getByRole('radio', { name: 'Study', includeHidden: true })).toBeAttached()
     await provide(email)
     expect(errors).toEqual([])
   },

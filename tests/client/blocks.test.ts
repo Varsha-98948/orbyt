@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { applyMarker, joinBackward, listNumbers, mergeBlocks, moveBlock, newBlock, pasteText, removeBlock, splitBlock } from '../../src/editor/blocks'
+import { applyMarker, insertBlocks, joinBackward, listNumbers, mergeBlocks, moveBlock, newBlock, removeBlock, splitBlock } from '../../src/editor/blocks'
+import { textToBlocks } from '../../src/editor/importText'
 
 const text = (blocks: { content: string }[]) => blocks.map((b) => b.content)
 const p = (c: string) => newBlock('paragraph', c)
@@ -33,9 +34,9 @@ describe('typing', () => {
     expect(applyMarker([p('2026 was')], 0)).toBeNull()
   })
   it('pastes several lines as blocks between the text around the cursor', () => {
-    const r = pasteText([p('startend')], 0, 5, 5, '- one\r\n\r\n```\nlet x\n  y\n```\ntwo')!
+    const r = insertBlocks([p('startend')], 0, 5, 5, textToBlocks('- one\r\n\r\n```\nlet x\n  y\n```\ntwo'))!
     expect(r.blocks.map((b) => [b.type, b.content])).toEqual([['paragraph', 'start'], ['bulleted_list', 'one'], ['code', 'let x\n  y'], ['paragraph', 'twoend']])
-    expect(pasteText([p('')], 0, 0, 0, 'one line')).toBeNull()
+    expect(insertBlocks([newBlock('code', '')], 0, 0, 0, textToBlocks('one'))).toBeNull()
   })
   it('always leaves one block, and numbers runs separately', () => {
     expect(removeBlock([p('x')], 0).blocks).toHaveLength(1)

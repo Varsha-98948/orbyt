@@ -11,9 +11,10 @@ import { confirm, toast, toastError } from '../state/feedback'
 import { openDialog } from '../state/ui'
 import { actions, refresh, useWorkspace } from '../state/workspace'
 import { Button, IconButton } from '../ui/Button'
-import { EmptyState, ErrorNotice, Skeleton } from '../ui/Feedback'
+import { EmptyState, ErrorNotice, Handoff, Skeleton } from '../ui/Feedback'
 import { Menu, MenuDivider, MenuItem } from '../ui/Menu'
 import { ModeTag } from '../ui/Mode'
+import { useReveal } from '../ui/motion'
 import { NavTabs } from '../ui/NavTabs'
 import { useLoad } from '../ui/useLoad'
 import './lists.css'
@@ -21,7 +22,7 @@ import './lists.css'
 const STATUS: Record<RunStatus, [string, string]> = {
   success: ['Worked', 'badge-success'], failed: ['Failed', 'badge-danger'], stopped: ['Didn’t run', ''], running: ['Running', 'badge-warning'],
 }
-const StatusBadge = ({ status }: { status: RunStatus }) => <span className={`badge ${STATUS[status][1]}`}>{STATUS[status][0]}</span>
+const StatusBadge = ({ status }: { status: RunStatus }) => <span key={status} className={`badge badge-pops ${STATUS[status][1]}`}>{STATUS[status][0]}</span>
 
 export default function AutomationsScreen({ view }: { view: 'recipes' | 'history' }) {
   // Scheduled recipes run on the server, so what is on screen may be behind.
@@ -40,9 +41,10 @@ export default function AutomationsScreen({ view }: { view: 'recipes' | 'history
 
 function Recipes() {
   const { recipes } = useWorkspace()
+  const reveal = useReveal<HTMLUListElement>()
   return (
     <>
-      {recipes.length > 0 ? <ul className="recipes">{recipes.map((r) => <RecipeRow key={r.id} recipe={r} />)}</ul>
+      {recipes.length > 0 ? <ul className="recipes" ref={reveal}>{recipes.map((r) => <RecipeRow key={r.id} recipe={r} />)}</ul>
         : <EmptyState title="No recipes yet">Start from one of these, or build your own.</EmptyState>}
       <section className="templates" aria-labelledby="templates-title">
         <h2 id="templates-title">{recipes.length ? 'Start from an example' : 'Examples'}</h2>
@@ -114,9 +116,12 @@ function History() {
   const { workspace } = useWorkspace()
   const { data, error, reload } = useLoad(async (signal) => (await api.recipes.runs(signal)).runs, [])
   if (error) return <ErrorNotice message={error} onRetry={reload} />
-  if (!data) return <Skeleton lines={6} />
-  if (!data.length) return <EmptyState title="Nothing has run yet">Each time a recipe runs, what it did is listed here.</EmptyState>
-  return <ul className="row-list">{data.map((run) => <Run key={run.id} run={run} timezone={workspace.timezone} />)}</ul>
+  return (
+    <Handoff ready={!!data} skeleton={<Skeleton lines={6} />}>
+      {data?.length ? <ul className="row-list">{data.map((run) => <Run key={run.id} run={run} timezone={workspace.timezone} />)}</ul>
+        : <EmptyState title="Nothing has run yet">Each time a recipe runs, what it did is listed here.</EmptyState>}
+    </Handoff>
+  )
 }
 
 const Run = ({ run, timezone }: { run: RecipeRun; timezone: string | null }) => (

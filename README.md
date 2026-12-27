@@ -1,12 +1,14 @@
 # Orbyt
 
-One workspace for notes, tasks, deadlines and routines, with four modes (Work, Personal, Study, Projects) that each keep their own pages and home screen.
+One workspace for notes, tasks, deadlines and routines, split into modes you make yourself, such as College or Office, that each keep their own pages, home screen and colour.
 
 - **Pages** made of blocks, with links between pages, history, a map and a trash
 - **Home** for each mode, with tasks, deadlines and pages, arranged the way you like
 - **Search and commands** from anywhere with Ctrl+K (⌘K on a Mac)
 - **Automations** that run when you ask or on a schedule
-- **Blueprints**: reusable home and sidebar setups that can be exported and shared
+- **Sharing**: a page with people by email address, to read or to edit, or with anyone through a private link
+- **Study with ChatGPT**: a notepad that stays on top of ChatGPT and puts the answers you paste into your page
+- **Themes**: six, each dark and light
 
 ## Run it
 

@@ -1,14 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { authClient, authErrorMessage } from '../lib/auth'
 import { navigate, usePath } from '../lib/router'
-import { MODES } from '../lib/types'
 import { useStore } from '../state/feedback'
 import { checkSession, enterWorkspace, leaveWorkspace, sessionStore } from '../state/session'
 import { useWorkspace } from '../state/workspace'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
 import { Field } from '../ui/Field'
-import { MODE_INFO } from '../lib/modes'
+import { Backdrop } from '../ui/Backdrop'
+import { OrbytMark } from '../ui/Mode'
+import { sunlight } from '../ui/sun'
+import { Today } from '../ui/Today'
 import './auth.css'
 
 type AuthResult = { error?: { code?: string; message?: string; status?: number } | null }
@@ -48,33 +50,13 @@ export function AuthScreen() {
 function AuthFrame({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.title = 'Orbyt'
-    document.documentElement.dataset.mode = 'Work'
   }, [])
+  useLayoutEffect(() => { document.documentElement.dataset.tone = 'indigo' }, [])
   return (
     <div className="auth">
-      <main className="auth-form"><p className="auth-brand">Orbyt</p>{children}</main>
-      <aside className="auth-art" aria-hidden><Orbits /></aside>
+      <main className="auth-sheet"><p className="auth-brand"><OrbytMark />Orbyt</p><div className="auth-form">{children}</div></main>
+      <aside className="auth-art sky" style={sunlight()} aria-hidden><Backdrop /><p><Today /></p><i className="glow" /><i className="auth-edge lit" /></aside>
     </div>
-  )
-}
-
-/** The four modes as planets on one drawing. */
-function Orbits() {
-  return (
-    <svg viewBox="-200 -200 400 400" fill="none">
-      <circle r="14" fill="var(--text)" />
-      {MODES.map((m, i) => {
-        const r = 58 + i * 40
-        return (
-          <g key={m} style={{ color: `var(--${m.toLowerCase()})` }}>
-            <circle r={r} stroke="currentColor" strokeOpacity="0.4" strokeWidth="1.5" />
-            <g transform={`rotate(${MODE_INFO[m].turn - 40 + i * 25})`}>
-              <g className="planet" style={{ animationDuration: `${60 + i * 30}s` }}><circle cx={r} r={13 - i} fill="currentColor" /></g>
-            </g>
-          </g>
-        )
-      })}
-    </svg>
   )
 }
 

@@ -1,0 +1,15 @@
+/* The notepad beside ChatGPT. It is a small Orbyt: frame above, lit sheet below. */
+.pad { display: flex; flex-direction: column; height: 100dvh; background: var(--sky); font-size: var(--text-base); }
+.pad-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4) var(--s4); }
+.pad-head h1 { display: flex; gap: var(--s2); min-width: 0; font-family: var(--font); font-size: var(--text-lg); font-weight: 600; letter-spacing: -0.01em; line-height: 1.4; }
+.pad-ask { grid-column: 1 / -1; display: flex; gap: var(--s2); }
+.pad .input { min-height: var(--control); max-height: 7rem; resize: none; field-sizing: content; padding-block: 0.4rem; }
+.pad-page { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s4); border-radius: var(--radius-l) var(--radius-l) 0 0; border-width: 1px 0 0; }
+.pad-page .page-view { font-size: var(--text-base); }
+.pad-foot { display: grid; gap: var(--s2); padding: var(--s3) var(--s4) var(--s4); background: var(--bg); border-top: 1px solid var(--line); }
+.pad-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); min-height: 1.5rem; font-size: var(--text-sm); color: var(--muted); }
+.pad-note .is-problem { color: var(--danger); }
+.pad-note .text-button { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 1.5rem; }
+.pad-note svg { width: 0.875rem; height: 0.875rem; }
+.pad-write { display: flex; gap: var(--s2); }
+.pad.is-over .pad-page { box-shadow: inset 0 0 0 2px var(--accent); }

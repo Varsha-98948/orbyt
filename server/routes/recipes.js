@@ -1,6 +1,7 @@
 import { HttpError, notFound } from '../lib/http.js';
 import { getWorkspace } from '../services/workspace.js';
-import { MAX_SCHEDULED_RECIPES, executeRun, nextRunFor, startManualRun, validateRecipe } from '../services/recipes.js';
+import { requireModes } from '../services/modes.js';
+import { MAX_SCHEDULED_RECIPES, executeRun, modesIn, nextRunFor, startManualRun, validateRecipe } from '../services/recipes.js';
 
 export const RECIPES_QUERY = `
   SELECT r.*, run.id AS last_run_id, run.status AS last_run_status, run.started_at AS last_run_started_at,
@@ -61,7 +62,11 @@ export function recipeRoutes(router) {
     return { status: 201, recipe: row };
   };
 
-  router.add('POST', '/api/workspace/recipes', async (ctx) => insert(ctx, validateRecipe(await ctx.body())));
+  router.add('POST', '/api/workspace/recipes', async (ctx) => {
+    const recipe = validateRecipe(await ctx.body());
+    await requireModes(ctx.db, ctx.user.id, modesIn(recipe));
+    return insert(ctx, recipe);
+  });
 
   router.add('POST', '/api/workspace/recipes/:id/duplicate', async (ctx) => {
     const original = await requireRecipe(ctx.db, ctx.user.id, ctx.params.id);
@@ -74,7 +79,9 @@ export function recipeRoutes(router) {
     const current = await requireRecipe(db, user.id, params.id);
     const keys = Object.keys(b);
     // Switching a recipe off must always work, even if its steps no longer pass validation.
-    const recipe = keys.length === 1 && b.enabled === false ? { ...current, enabled: false } : validateRecipe({ ...current, ...b });
+    const off = keys.length === 1 && b.enabled === false;
+    const recipe = off ? { ...current, enabled: false } : validateRecipe({ ...current, ...b });
+    if (!off) await requireModes(db, user.id, modesIn(recipe));
     await checkScheduleLimit(db, user.id, recipe, current.id);
     const { timezone } = await getWorkspace(db, user.id);
     const [row] = await db.query(

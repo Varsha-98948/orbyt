@@ -39,19 +39,21 @@ export interface RequestOptions {
   signal?: AbortSignal
   /** Lets the request finish while the tab is closing. */
   keepalive?: boolean
+  /** For what can be read without signing in. */
+  anonymous?: boolean
 }
 
 /** Small changes finish even if the page is left right after them. Browsers cap the total at 64 KB. */
 const KEEPALIVE_LIMIT = 4096
 
-async function send(path: string, token: string, { method = 'GET', body, signal, keepalive }: RequestOptions) {
+async function send(path: string, token: string | null, { method = 'GET', body, signal, keepalive }: RequestOptions) {
   const json = body === undefined ? undefined : JSON.stringify(body)
   try {
     return await fetch(path, {
       method,
       signal,
       keepalive: keepalive || (json !== undefined && json.length < KEEPALIVE_LIMIT),
-      headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: json,
     })
   } catch (err) {
@@ -70,6 +72,7 @@ async function token(force: boolean) {
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  if (options.anonymous) return read<T>(await send(path, null, options))
   // A closing tab has no time to look up a token first.
   const current = options.keepalive && lastToken ? lastToken : await token(false)
   let res = current ? await send(path, current, options) : null
@@ -81,6 +84,10 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     source.onSessionExpired()
     throw new ApiError(401, 'session_expired', 'Your session has ended. Sign in again to continue.')
   }
+  return read<T>(res)
+}
+
+async function read<T>(res: Response): Promise<T> {
   const data = (await res.json().catch(() => null)) as (Record<string, unknown> & { ok?: boolean; code?: string; error?: string }) | null
   if (!res.ok || !data || data.ok === false) {
     throw new ApiError(res.ok ? 502 : res.status, data?.code ?? 'unexpected', data?.error ?? 'Something went wrong. Please try again.', data ?? {})

@@ -1,5 +1,5 @@
-import { badRequest } from '../lib/http.js';
-import { MODES, isPlainObject } from '../lib/validate.js';
+import { badRequest, notFound } from '../lib/http.js';
+import { isModeName, isPlainObject } from '../lib/validate.js';
 
 /**
  * How interface settings work:
@@ -17,7 +17,6 @@ export const SIDEBAR_SECTIONS = [
   { id: 'pages_tree', label: 'Page tree', visible: true },
   { id: 'quick_pinned', label: 'Pinned', visible: true },
   { id: 'nav_automations', label: 'Automations', visible: true },
-  { id: 'nav_blueprints', label: 'Blueprints', visible: true },
   { id: 'nav_analytics', label: 'Insights', visible: true },
   { id: 'nav_settings', label: 'Settings', visible: true, locked: true },
 ];
@@ -55,14 +54,14 @@ export function cleanDashboard(raw) {
     const s = isPlainObject(w.settings) ? w.settings : {};
     const settings = {};
     if (Number.isInteger(s.limit) && s.limit >= 1 && s.limit <= 20) settings.limit = s.limit;
-    if (s.mode === 'all' || MODES.includes(s.mode)) settings.mode = s.mode;
+    if (s.mode === 'all' || isModeName(s.mode)) settings.mode = s.mode;
     if (typeof s.showCompleted === 'boolean') settings.showCompleted = s.showCompleted;
     widgets.push({ id, type: w.type, title: str(w.title, 60, 'Widget'), enabled: w.enabled !== false, settings });
   }
   return { widgets };
 }
 
-/** Names used by earlier versions. Anything else is a label the user or a blueprint chose. */
+/** Names used by earlier versions. Anything else is a label the user chose. */
 const OLD_LABELS = new Set(["Pages Explorer", "Workspace Pages Tree", "Pinned Shortcuts"]);
 
 /** Known sections only, in the chosen order, with any missing ones added back. */
@@ -91,30 +90,33 @@ export function cleanShortcuts(raw) {
   return raw
     .slice(0, 20)
     .filter((s) => isPlainObject(s) && typeof s.title === 'string' && typeof s.url === 'string' && /^(https?:\/\/|\/(?!\/))/.test(s.url.trim()))
-    .map((s) => ({ title: s.title.slice(0, 100), url: s.url.trim().slice(0, 500), ...(MODES.includes(s.mode) ? { mode: s.mode } : {}) }));
+    .map((s) => ({ title: s.title.slice(0, 100), url: s.url.trim().slice(0, 500), ...(isModeName(s.mode) ? { mode: s.mode } : {}) }));
 }
 
 export function cleanModePreferences(raw) {
-  const out = {};
-  if (!isPlainObject(raw)) return out;
-  for (const mode of MODES) {
-    if (isPlainObject(raw[mode]) && isPlainObject(raw[mode].dashboard_layout)) {
-      out[mode] = { dashboard_layout: cleanDashboard(raw[mode].dashboard_layout) };
-    }
-  }
-  return out;
+  if (!isPlainObject(raw)) return {};
+  return Object.fromEntries(
+    Object.entries(raw).slice(0, 50)
+      .filter(([name, value]) => isModeName(name) && isPlainObject(value) && isPlainObject(value.dashboard_layout))
+      .map(([name, value]) => [name, { dashboard_layout: cleanDashboard(value.dashboard_layout) }])
+  );
 }
 
 /** What the client receives: always complete and safe to render, whatever is stored. */
 export function presentInterface(row) {
   return {
     ...row,
-    active_mode: MODES.includes(row.active_mode) ? row.active_mode : 'Personal',
     dashboard_layout: cleanDashboard(row.dashboard_layout),
     sidebar_preferences: cleanSidebar(row.sidebar_preferences),
     custom_shortcuts: cleanShortcuts(row.custom_shortcuts),
     mode_preferences: cleanModePreferences(row.mode_preferences),
   };
+}
+
+export async function readInterface(db, userId) {
+  const [row] = await db.query(`SELECT ${INTERFACE_COLUMNS} FROM public.workspace_interface_settings WHERE user_id = $1`, [userId]);
+  if (!row) throw notFound('Workspace');
+  return presentInterface(row);
 }
 
 const SNAPSHOT = `jsonb_build_object('active_mode', active_mode, 'dashboard_layout', dashboard_layout,

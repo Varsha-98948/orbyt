@@ -1,4 +1,4 @@
-import { block, expect, newPage, openFromSidebar, saved, signUp, test } from './support'
+import { block, expect, newPage, openFromSidebar, saved, test } from './support'
 
 test('Ctrl+K opens one search every time, from any place, and Escape closes it', async ({ page, email }) => {
   expect(email).toBeTruthy()
@@ -155,77 +155,6 @@ test('a recipe can be built, run, scheduled, and runs on its own exactly once', 
   await expect(page.getByRole('button', { name: 'Run Weekly review now' })).toBeDisabled()
 })
 
-test('editing a blueprint leaves its saved setup alone', async ({ page, email }) => {
-  expect(email).toBeTruthy()
-  await page.goto('/blueprints')
-  await page.getByRole('button', { name: 'Save my setup' }).click()
-  await page.getByLabel('Name').fill('Mine')
-  await page.getByRole('button', { name: 'Create blueprint' }).click()
-  await expect(page).toHaveURL('/blueprints/saved')
-  const preview = page.getByRole('main').getByRole('img', { name: /Home:/ })
-  await expect(preview).toHaveAttribute('aria-label', /Home: Tasks, Deadlines, Recent pages, Pinned pages/)
-
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Customise', exact: true }).click()
-  await page.getByRole('button', { name: 'Hide Tasks' }).click()
-  await openFromSidebar(page, 'Blueprints')
-  await page.getByRole('link', { name: /^Saved/ }).click()
-  await page.getByRole('button', { name: 'Actions for Mine' }).click()
-  await page.getByRole('menuitem', { name: 'Edit' }).click()
-  await page.getByLabel('Name').fill('Mine, renamed')
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Mine, renamed' })).toBeVisible()
-  await expect(preview).toHaveAttribute('aria-label', /Home: Tasks, Deadlines/)
-
-  // Only the explicit choice replaces it.
-  await page.getByRole('button', { name: 'Actions for Mine, renamed' }).click()
-  await page.getByRole('menuitem', { name: 'Edit' }).click()
-  await page.getByLabel('Replace the saved setup').check()
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(preview).toHaveAttribute('aria-label', /Home: Deadlines, Recent/)
-})
-
-test('a ready-made blueprint can be used and undone', async ({ page, email }) => {
-  expect(email).toBeTruthy()
-  await page.goto('/blueprints')
-  await page.getByRole('button', { name: 'Use Research & Knowledge Lab' }).click()
-  await page.getByRole('button', { name: 'Use this setup' }).click()
-  await expect(page.getByRole('heading', { name: 'Core references' })).toBeVisible()
-  await expect(page.getByRole('radio', { name: 'Study' })).toBeChecked()
-  await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(page.getByRole('radio', { name: 'Personal' })).toBeChecked()
-})
-
-test('a shared blueprint reaches a person with a confirmed address only', async ({ page, email, browser }) => {
-  const other = await (await browser.newContext()).newPage()
-  const guest = await signUp(other)
-  expect(email).not.toBe(guest)
-  await page.goto('/blueprints')
-  await page.getByRole('button', { name: 'Save my setup' }).click()
-  await page.getByLabel('Name').fill('For a friend')
-  await page.getByRole('button', { name: 'Create blueprint' }).click()
-  await page.getByRole('button', { name: 'Actions for For a friend' }).click()
-  await page.getByRole('menuitem', { name: 'Share' }).click()
-  await page.getByLabel('Email').fill(guest)
-  await page.getByRole('button', { name: 'Share', exact: true }).click()
-  await expect(page.getByRole('list', { name: 'Shared with' })).toContainText(guest)
-
-  await other.goto('/blueprints/saved')
-  await expect(other.getByRole('heading', { name: 'No saved blueprints' })).toBeVisible()
-  await other.goto('/settings')
-  await other.getByRole('button', { name: 'Email me a code' }).click()
-  await expect(other.getByLabel('Code from the email')).toBeVisible()
-  const { mails } = await (await other.request.get(`/__test/mail?to=${guest}`)).json()
-  await other.getByLabel('Code from the email').fill(mails.find((m: { kind: string }) => m.kind === 'Code').otp)
-  await other.getByRole('button', { name: 'Confirm' }).click()
-  await expect(other.getByText(`${guest}, confirmed`)).toBeVisible()
-  await other.goto('/blueprints/saved')
-  await expect(other.getByRole('heading', { name: 'For a friend' })).toBeVisible()
-  await other.getByRole('button', { name: 'Actions for For a friend' }).click()
-  await expect(other.getByRole('menuitem', { name: 'Duplicate' })).toBeVisible()
-  await expect(other.getByRole('menuitem', { name: 'Edit' })).toHaveCount(0)
-})
-
 test('Ask Orbyt answers questions, asks before deleting, and does the work', async ({ page, email }) => {
   expect(email).toBeTruthy()
   await newPage(page, 'Old notes')
@@ -264,6 +193,21 @@ test('deadlines and tasks can be added, edited and finished', async ({ page, ema
   await page.getByLabel('Task', { exact: true }).fill('Find the receipts')
   await page.getByRole('button', { name: 'Add task' }).click()
   await expect(page.getByRole('checkbox', { name: 'Find the receipts' })).toBeVisible()
+})
+
+test('the next deadlines stand over the home screen and open from there', async ({ page, email }) => {
+  expect(email).toBeTruthy()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByRole('button', { name: 'New deadline' }).click()
+  await page.getByLabel('What is due?').fill('Send the invoice')
+  await page.getByLabel('Date').fill('2030-03-04')
+  await page.getByRole('dialog').getByRole('button', { name: 'Add deadline' }).click()
+  const next = page.locator('.today').getByRole('button', { name: 'Send the invoice' })
+  await next.click()
+  await expect(page.getByLabel('What is due?')).toHaveValue('Send the invoice')
+  await page.keyboard.press('Escape')
+  await page.getByRole('checkbox', { name: 'Send the invoice' }).click()
+  await expect(next).toHaveCount(0)
 })
 
 test('cancelling a new page leaves the mode alone', async ({ page, email }) => {

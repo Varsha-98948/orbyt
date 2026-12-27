@@ -97,11 +97,11 @@ export function removeBlock(blocks: Block[], index: number): Edit {
   return { blocks: next, focus: { id: target.id, at: target.content.length } }
 }
 
-export function moveBlock(blocks: Block[], index: number, by: -1 | 1): Block[] {
+export function moveBlock(blocks: Block[], index: number, by: number): Block[] {
   const to = index + by
   if (to < 0 || to >= blocks.length) return blocks
   const next = [...blocks]
-  ;[next[index], next[to]] = [next[to], next[index]]
+  next.splice(to, 0, ...next.splice(index, 1))
   return next
 }
 
@@ -136,22 +136,10 @@ export function applyMarker(blocks: Block[], index: number): Edit | null {
   return { blocks: replace(blocks, index, { ...parsed, id: block.id }), focus: { id: block.id, at: 0 } }
 }
 
-/** Pastes several lines as separate blocks. Null when the browser's own paste is right. */
-export function pasteText(blocks: Block[], index: number, start: number, end: number, text: string): Edit | null {
+/** Puts blocks where the cursor is. Null when the browser's own paste is right. */
+export function insertBlocks(blocks: Block[], index: number, start: number, end: number, pasted: Block[]): Edit | null {
   const block = blocks[index]
-  if (block.type === 'code' || !/\r?\n/.test(text.trim())) return null
-  const pasted: Block[] = []
-  let code: string[] | null = null
-  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-    if (/^```/.test(line)) {
-      if (code) pasted.push(newBlock('code', code.join('\n'), { language: 'plain' }))
-      code = code ? null : []
-    } else if (code) code.push(line)
-    else if (line.trim()) pasted.push(parseLine(line.trimEnd()))
-  }
-  if (code) pasted.push(newBlock('code', code.join('\n'), { language: 'plain' }))
-  if (!pasted.length) return null
-
+  if (block.type === 'code' || !pasted.length) return null
   const before = block.content.slice(0, start)
   const after = block.content.slice(end)
   const last = pasted[pasted.length - 1]

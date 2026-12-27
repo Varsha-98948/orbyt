@@ -1,5 +1,11 @@
-export const MODES = ['Work', 'Personal', 'Study', 'Projects'] as const
-export type Mode = (typeof MODES)[number]
+/** A mode is known by its name. */
+export type Mode = string
+
+export interface ModeInfo {
+  name: Mode
+  tone: string
+  symbol: string
+}
 
 export interface User {
   id: string
@@ -28,6 +34,34 @@ export interface Page {
   revision: number
   created_at: string
   updated_at: string
+  /** Whether other people were invited to it. */
+  shared?: boolean
+}
+
+/** A page that belongs to someone else. */
+export interface SharedPage {
+  id: string
+  title: string
+  content: string
+  icon: string
+  role: 'view' | 'edit'
+  owner_name: string
+  created_at: string
+  updated_at: string
+}
+
+export interface PagePerson {
+  id: string
+  email: string
+  role: 'view' | 'edit'
+}
+
+/** What a private link shows. */
+export interface LinkedPage {
+  title: string
+  icon: string
+  updated_at: string
+  blocks: Omit<Block, 'id'>[]
 }
 
 export type BlockType = 'paragraph' | 'heading' | 'bulleted_list' | 'numbered_list' | 'checklist' | 'code'
@@ -157,38 +191,6 @@ export interface RecipeRun {
   retry_at: string | null
 }
 
-export interface BlueprintPage {
-  title: string
-  icon: string
-  blocks: Omit<Block, 'id'>[]
-}
-
-export interface BlueprintConfig {
-  dashboard_layout: DashboardLayout
-  sidebar_preferences: { sections: SidebarSection[] } | null
-}
-
-export interface Blueprint {
-  id: string
-  name: string
-  description: string | null
-  version: number
-  target_mode: Mode
-  config: BlueprintConfig
-  content_bundle: { pages?: BlueprintPage[] }
-  user_permission: 'owner' | 'edit' | 'view'
-  owner_name: string | null
-  owner_email: string | null
-  share_count: number
-  updated_at: string
-}
-
-export interface BlueprintShare {
-  id: string
-  shared_with_email: string
-  permission: 'view' | 'edit'
-}
-
 export interface SearchResult {
   id: string
   rawId: string
@@ -249,7 +251,6 @@ export interface Analytics {
   content: { totalBlocks: number; checklists: number; completedChecklists: number; checklistCompletionRate: number | null }
   deadlines: { total: number; completed: number; pending: number; overdue: number; dueSoon: number }
   automations: { totalRecipes: number; activeRecipes: number; totalRuns: number; failedRuns: number; successRate: number | null }
-  blueprints: { total: number }
 }
 
 export interface Interpretation {
@@ -265,7 +266,6 @@ export interface Interpretation {
   pageId?: string
   deadlineId?: string
   recipeId?: string
-  blueprintId?: string
 }
 
 export interface Bootstrap {
@@ -277,5 +277,6 @@ export interface Bootstrap {
   tasks: Task[]
   deadlines: Deadline[]
   recipes: Recipe[]
-  blueprints: Blueprint[]
+  modes: ModeInfo[]
+  shared: SharedPage[]
 }

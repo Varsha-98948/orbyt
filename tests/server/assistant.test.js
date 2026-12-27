@@ -3,11 +3,10 @@ import { interpretCommand, parseDatePhrase } from '../../server/services/assista
 
 const today = '2026-03-11'; // a Wednesday
 const ctx = {
-  activeMode: 'Personal', today,
+  activeMode: 'Personal', today, modes: ['Work', 'Personal', 'Study', 'Projects', 'Year 2', 'C.S. (lab)'.replace(/[()]/g, '')],
   pages: [{ id: 'p1', title: 'Work Log' }, { id: 'p2', title: 'Budget 2026' }, { id: 'p3', title: 'Budget notes' }, { id: 'p4', title: 'A' }],
   deadlines: [{ id: 'd1', title: 'Launch' }],
   recipes: [{ id: 'r1', name: 'Morning setup' }],
-  blueprints: [{ id: 'b1', name: 'Study desk', target_mode: 'Study' }],
 };
 const run = (text) => interpretCommand(text, ctx);
 
@@ -32,12 +31,15 @@ describe('commands', () => {
     ['create a deadline called "Friday report" due tomorrow', 'create_deadline', { title: 'Friday report', due_date: '2026-03-12' }],
     ['add task buy milk', 'add_task', { content: 'buy milk' }],
     ['switch to work mode', 'switch_mode', { mode: 'Work' }],
+    ['switch to project', 'switch_mode', { mode: 'Projects' }],
+    ['year 2 mode', 'switch_mode', { mode: 'Year 2' }],
+    ['create page Lab notes in c.s. lab', 'create_page', { title: 'Lab notes', mode: 'C.S. lab' }],
     ['find notes about budget', 'search_content', { query: 'budget' }],
     ['search for quarterly review', 'search_content', { query: 'quarterly review' }],
   ])('%s', (text, intent, parameters) => expect(run(text)).toMatchObject({ ok: true, intent, clarificationNeeded: false, parameters }));
 
   it.each([
-    ['show my blueprints', 'open_blueprints'], ['go home', undefined], ['open automations', 'navigate_automations'], ['show insights', 'view_analytics'], ['open settings', 'navigate_settings'],
+    ['show my automations', 'navigate_automations'], ['go home', undefined], ['open automations', 'navigate_automations'], ['show insights', 'view_analytics'], ['open settings', 'navigate_settings'],
   ])('%s', (text, intent) => expect(run(text).intent).toBe(intent ?? 'unsupported'));
 
   it('asks for what is missing instead of guessing', () => {
@@ -53,9 +55,8 @@ describe('commands', () => {
     expect(run('delete the deadline launch')).toMatchObject({ deadlineId: 'd1', requiresConfirmation: true });
   });
 
-  it('confirms before running a recipe or applying a blueprint', () => {
+  it('confirms before running a recipe', () => {
     expect(run('run morning setup')).toMatchObject({ recipeId: 'r1', requiresConfirmation: true });
-    expect(run('apply the study desk blueprint')).toMatchObject({ blueprintId: 'b1', requiresConfirmation: true });
   });
 
   it('declines anything else', () => expect(run('order me a pizza').ok).toBe(false));

@@ -62,7 +62,7 @@ On the production branch:
 - Add the exact site address as a trusted domain: `neon neon-auth domain add https://<site>`. Sign-in and password reset fail without it.
 - Turn off localhost: `neon neon-auth domain allow-localhost disable`.
 - Set up your own email sender (SMTP). The shared one is meant for testing.
-- Decide whether to require a confirmed email address. Orbyt already requires one to receive shared blueprints. **No current account has a confirmed address**, so requiring it for sign-in would affect everyone.
+- Decide whether to require a confirmed email address. Orbyt already requires one to open a page shared by email address. **No current account has a confirmed address**, so requiring it for sign-in would affect everyone.
 
 See Neon's [production checklist](https://neon.com/docs/auth/production-checklist).
 
@@ -76,9 +76,9 @@ npm run db:migrate -- --env production --yes-production
 
 **The backup branch is essential.** On Neon's Free plan, history goes back only 6 hours. Restoring from a branch has not been rehearsed.
 
-In the rehearsal the migrations took under 3 seconds. They keep all content. They add columns, indexes and rules, renumber blocks that share a position, and move content with an unknown mode to Personal. Do this while the old service is off: earlier versions change the schema themselves.
+In the rehearsal the first two migrations took under 3 seconds. **`0003_own_modes_and_page_links.sql` was written after it and has only run on local databases: rehearse it on a new temporary branch first.** It gives every existing user the four modes they have now, and adds the tables for sharing. They keep all content. They add columns, indexes and rules, renumber blocks that share a position, and move content with an unknown mode to Personal. Do this while the old service is off: earlier versions change the schema themselves.
 
-Then, as the owner, run `scripts/app-role.sql`, give the role a password, and use it in `DATABASE_URL`:
+Then, as the owner, run `scripts/app-role.sql` (again after any migration that adds tables), give the role a password, and use it in `DATABASE_URL`:
 
 ```sql
 ALTER ROLE orbyt_app LOGIN PASSWORD '…';
@@ -102,7 +102,10 @@ ALTER ROLE orbyt_app LOGIN PASSWORD '…';
 - [ ] Search with Ctrl+K and Enter
 - [ ] Change the home screen, reset it, reload
 - [ ] A recipe scheduled a few minutes ahead runs once and appears in History
-- [ ] Edit a blueprint's name; its preview stays the same
+- [ ] Make a mode, rename it, delete it; its pages move to Personal
+- [ ] Share a page with a second account by email; turn a private link on, open it signed out, turn it off
+- [ ] Study with ChatGPT opens the notepad, and a pasted answer lands in the page
+- [ ] Each theme draws its backdrop, in dark and light
 - [ ] Two test accounts can't see each other's pages
 - [ ] On a phone, New page and the menu are reachable
 - [ ] No errors in the service log or the browser console

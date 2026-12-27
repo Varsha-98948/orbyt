@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { runCommand } from '../lib/commands'
 import { errorMessage } from '../lib/http'
-import { currentRoute, navigate } from '../lib/router'
+import { currentRoute } from '../lib/router'
 import type { Interpretation, Mode } from '../lib/types'
 import { dialogStore, openDialog } from '../state/ui'
 import { actions, workspaceStore } from '../state/workspace'
@@ -78,8 +78,6 @@ export default function Assistant({ onClose, prompt, listen }: { onClose: () => 
         return openDialog({ type: 'palette', query: p.query })
       case 'run_recipe':
         return openRunResult(p.recipe_name, await actions.runRecipe({ id: command.recipeId!, name: p.recipe_name }))
-      case 'apply_blueprint':
-        return openDialog({ type: 'apply-blueprint', blueprintId: command.blueprintId })
       case 'delete_page': {
         const page = pages.find((x) => x.id === command.pageId)
         if (page && (await actions.trashPage(page))) return onClose()
@@ -91,9 +89,6 @@ export default function Assistant({ onClose, prompt, listen }: { onClose: () => 
         await actions.deleteDeadline(deadline)
         return onClose()
       }
-      case 'open_blueprints':
-        navigate('/blueprints/saved')
-        return onClose()
       default: {
         const before = dialogStore.get()
         if (!runCommand(command.actionId ?? '')) return say('Open a page first, then ask again.', true)
@@ -125,8 +120,7 @@ export default function Assistant({ onClose, prompt, listen }: { onClose: () => 
       const result = await api.interpret(command, workspaceStore.get().settings.active_mode)
       say(result.interpretedText + (result.clarificationNeeded || result.interpretedText.endsWith('.') ? '' : result.requiresConfirmation ? '?' : '…'))
       if (result.clarificationNeeded) return setAsking(result)
-      // Applying a blueprint has its own preview, which is the confirmation.
-      if (result.requiresConfirmation && result.intent !== 'apply_blueprint') return setPending(result)
+      if (result.requiresConfirmation) return setPending(result)
       await perform(result)
     })
   }
@@ -225,8 +219,6 @@ function complete(question: Interpretation, answer: string): string {
       return `Switch to ${answer.replace(/\s+mode$/i, '')}`
     case 'run_recipe':
       return `Run recipe "${answer}"`
-    case 'apply_blueprint':
-      return `Apply blueprint "${answer}"`
     case 'delete_page':
       return `Delete page "${answer}"`
     case 'delete_deadline':

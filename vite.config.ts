@@ -76,6 +76,8 @@ export default defineConfig({
   plugins: [react(), devBackend(), requireAuthUrl()],
   build: {
     target: 'es2023',
+    // Fonts stay files, however small: the security headers refuse fonts written into the CSS.
+    assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined),
     rolldownOptions: {
       // The sign-in library pulls in two large packages that it hardly uses here. Neither does anything
       // just by being loaded, but they don't say so, which would keep all of their code in the bundle.

@@ -2,13 +2,18 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 
 /** Places a floating panel next to an element, inside the window. */
 export function placeNear(panel: HTMLElement, anchor: DOMRect, align: 'start' | 'end' = 'start') {
-  const { width, height } = panel.getBoundingClientRect()
+  // Not the drawn size, which is smaller while the panel is still opening.
+  const { offsetWidth: width, offsetHeight: height } = panel
   const gap = 4
   const left = align === 'end' ? anchor.right - width : anchor.left
   const below = anchor.bottom + gap
   const top = below + height > window.innerHeight - 8 && anchor.top - gap - height > 8 ? anchor.top - gap - height : below
-  panel.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`
-  panel.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`
+  const x = Math.max(8, Math.min(left, window.innerWidth - width - 8))
+  const y = Math.max(8, Math.min(top, window.innerHeight - height - 8))
+  panel.style.left = `${x}px`
+  panel.style.top = `${y}px`
+  // It grows out of the control that opened it.
+  panel.style.transformOrigin = `${Math.max(0, Math.min(width, anchor.left + Math.min(anchor.width, 48) / 2 - x))}px ${y < anchor.top ? '100%' : '0'}`
 }
 
 interface TriggerProps {

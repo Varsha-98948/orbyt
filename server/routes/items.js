@@ -1,9 +1,9 @@
 import { badRequest, notFound } from '../lib/http.js';
-import { MODES, date, mode, oneOf, text } from '../lib/validate.js';
+import { date, mode, oneOf, text } from '../lib/validate.js';
 import { todayIn } from '../lib/dates.js';
 import { getWorkspace } from '../services/workspace.js';
 import { interpretCommand } from '../services/assistant.js';
-import { listBlueprints } from '../services/blueprints.js';
+import { MODES_QUERY } from '../services/modes.js';
 
 export const TASK_LIMIT = 200;
 export const TASKS_QUERY = `
@@ -163,11 +163,10 @@ export function itemRoutes(router) {
   router.add('GET', '/api/workspace/analytics', async ({ db, user, now }) => {
     const { timezone } = await getWorkspace(db, user.id);
     const today = todayIn(timezone, now());
-    const [[pages], [blocks], [deadlines], [recipes], [runs], [blueprints]] = await db.transaction([
+    const [[pages], [blocks], [deadlines], [recipes], [runs], modes] = await db.transaction([
       {
         text: `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE pinned)::int AS pinned,
-                 COUNT(*) FILTER (WHERE updated_at > NOW() - INTERVAL '7 days')::int AS active_week,
-                 ${MODES.map((m) => `COUNT(*) FILTER (WHERE mode = '${m}')::int AS "${m}"`).join(', ')}
+                 COUNT(*) FILTER (WHERE updated_at > NOW() - INTERVAL '7 days')::int AS active_week
                FROM public.workspace_pages WHERE user_id = $1 AND deleted_at IS NULL`,
         params: [user.id],
       },
@@ -196,13 +195,18 @@ export function itemRoutes(router) {
                FROM public.workspace_recipe_runs WHERE user_id = $1 AND status IN ('success', 'failed')`,
         params: [user.id],
       },
-      { text: 'SELECT COUNT(*)::int AS total FROM public.workspace_blueprints WHERE user_id = $1', params: [user.id] },
+      {
+        text: `SELECT m.name, COUNT(p.id)::int AS n FROM public.workspace_modes m
+               LEFT JOIN public.workspace_pages p ON p.user_id = m.user_id AND p.mode = m.name AND p.deleted_at IS NULL
+               WHERE m.user_id = $1 GROUP BY m.name`,
+        params: [user.id],
+      },
     ]);
     /** Null means there is nothing to measure yet. */
     const percent = (part, whole) => (whole ? Math.round((part / whole) * 100) : null);
     return {
       analytics: {
-        pages: { total: pages.total, pinned: pages.pinned, activeThisWeek: pages.active_week, byMode: Object.fromEntries(MODES.map((m) => [m, pages[m]])) },
+        pages: { total: pages.total, pinned: pages.pinned, activeThisWeek: pages.active_week, byMode: Object.fromEntries(modes.map((m) => [m.name, m.n])) },
         content: {
           totalBlocks: blocks.total, paragraphs: blocks.paragraphs, headings: blocks.headings, codeBlocks: blocks.code, lists: blocks.lists,
           checklists: blocks.tasks, completedChecklists: blocks.tasks_done, checklistCompletionRate: percent(blocks.tasks_done, blocks.tasks),
@@ -212,7 +216,6 @@ export function itemRoutes(router) {
           totalRecipes: recipes.total, activeRecipes: recipes.active, totalRuns: runs.total, successfulRuns: runs.success, failedRuns: runs.failed,
           successRate: percent(runs.success, runs.total),
         },
-        blueprints: { total: blueprints.total },
         generatedAt: now().toISOString(),
       },
     };
@@ -222,14 +225,12 @@ export function itemRoutes(router) {
     const b = await body();
     const input = typeof b.text === 'string' ? b.text.slice(0, 500) : '';
     const { timezone } = await getWorkspace(db, user.id);
-    const [[recipes, pages, deadlines], blueprints] = await Promise.all([
-      db.transaction([
-        { text: 'SELECT id, name, mode FROM public.workspace_recipes WHERE user_id = $1 AND enabled ORDER BY name', params: [user.id] },
-        { text: 'SELECT id, title, mode FROM public.workspace_pages WHERE user_id = $1 AND deleted_at IS NULL ORDER BY updated_at DESC', params: [user.id] },
-        { text: `SELECT ${DEADLINE_COLUMNS} FROM public.workspace_deadlines WHERE user_id = $1 ORDER BY due_date`, params: [user.id] },
-      ]),
-      listBlueprints(db, user),
+    const [recipes, pages, deadlines, modes] = await db.transaction([
+      { text: 'SELECT id, name, mode FROM public.workspace_recipes WHERE user_id = $1 AND enabled ORDER BY name', params: [user.id] },
+      { text: 'SELECT id, title, mode FROM public.workspace_pages WHERE user_id = $1 AND deleted_at IS NULL ORDER BY updated_at DESC', params: [user.id] },
+      { text: `SELECT ${DEADLINE_COLUMNS} FROM public.workspace_deadlines WHERE user_id = $1 ORDER BY due_date`, params: [user.id] },
+      { text: MODES_QUERY, params: [user.id] },
     ]);
-    return interpretCommand(input, { activeMode: mode(b.activeMode, 'Personal'), today: todayIn(timezone, now()), recipes, pages, deadlines, blueprints });
+    return interpretCommand(input, { activeMode: mode(b.activeMode, 'Personal'), today: todayIn(timezone, now()), modes: modes.map((m) => m.name), recipes, pages, deadlines });
   });
 }

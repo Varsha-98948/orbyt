@@ -3,6 +3,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { build } from 'vite'
 import { startLocalStack } from '../../dev/local-stack.js'
+import { addModes } from '../support/harness.js'
 import { createApi } from '../../server/app.js'
 import { createAuthenticator } from '../../server/lib/auth.js'
 import { createLogger, readJson, sendJson } from '../../server/lib/http.js'
@@ -38,6 +39,12 @@ http.createServer(async (req, res) => {
         `UPDATE public.workspace_recipes SET next_run_at = NOW() - INTERVAL '1 second' WHERE next_run_at IS NOT NULL AND user_id = (SELECT id FROM neon_auth."user" WHERE email = $1)`, [email]
       )
       scheduler.wake()
+      return sendJson(res, 200, {})
+    }
+    if (url.pathname === '/__test/modes') {
+      const { email } = await readJson(req)
+      const { rows } = await stack.pg.query('SELECT id FROM neon_auth."user" WHERE email = $1', [email])
+      await addModes(stack.pg, rows[0].id)
       return sendJson(res, 200, {})
     }
     if (url.pathname === '/__test/end-sessions') {

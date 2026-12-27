@@ -4,11 +4,18 @@
 
 ## In short
 
-The rebuild work is done. It is tested locally, and on a temporary copy of the production database with live Neon Auth. **It is not committed, production is not migrated, and nothing is deployed.** Those steps need the approvals at the end.
+The rebuild work is done. It is tested locally, and on a temporary copy of the production database with live Neon Auth. **The latest work, described first below, came after that and has only run locally. It is not committed, production is not migrated, and nothing is deployed.** Those steps need the approvals at the end.
 
 Of the 77 audit findings, 67 are fixed and proven, 5 are fixed with part of the proof missing, 3 are partly done and 2 wait for access.
 
 ## What changed
+
+**Latest: themes, own modes, sharing and ChatGPT** (local only, needs migration `0003`)
+- Six themes, each dark and light, with a backdrop that moves with the pointer: Horizon, Aurora, Deep, Contour, Phosphor and Press.
+- Modes are the user's own: name, colour, symbol and order. Personal always exists. New users start with only that.
+- A page can be shared with people by email, to read or edit, and with a private link. Changes by others appear within seconds.
+- Study with ChatGPT: a notepad that stays on top of ChatGPT. Pasted answers keep their headings, lists, tables and code.
+- Blueprints are gone from the app. Saved ones are still in the database and in the data export.
 
 **Security and accounts**
 - Sign-in is checked on the server with Neon's public keys for every request, and signing out takes effect at once.
@@ -19,7 +26,6 @@ Of the 77 audit findings, 67 are fixed and proven, 5 are fixed with part of the 
 - Saves are all-or-nothing and one at a time. Text is kept in the browser until the server confirms it.
 - If a page changed somewhere else, the changes are merged, or the user chooses. The other version goes to history.
 - Deleted pages go to a trash for 30 days.
-- Editing a blueprint no longer touches the setup stored in it.
 
 **Features**
 - Search, Ctrl+K, home and sidebar reset, and customisation work and are remembered.
@@ -28,6 +34,7 @@ Of the 77 audit findings, 67 are fixed and proven, 5 are fixed with part of the 
 
 **Interface**
 - One design system in light and dark, with new screens throughout. Every control fits on phones and tablets.
+- Every screen is a dark sheet with light coming over its edge, and each mode has its own tone. Lists can be dragged, rows can be swiped on a phone, and deleting for good needs a held button. This came after the rehearsal on Neon below, and has only been run on the local database.
 
 **Engineering**
 - The two very large files are now small modules. The database has numbered migrations. CI is ready.
@@ -38,9 +45,9 @@ Of the 77 audit findings, 67 are fixed and proven, 5 are fixed with part of the 
 | --- | --- |
 | Types | Pass |
 | Lint | No errors, 10 warnings |
-| Server and client tests | 190 pass, 1 skipped (stop signal; Linux only) |
-| Browser tests | 46 pass |
-| Accessibility rules (WCAG 2.2 AA, automatic) | Pass on every screen checked, light and dark |
+| Server and client tests | 216 pass, 1 skipped (stop signal; Linux only) |
+| Browser tests | 70 pass |
+| Accessibility rules (WCAG 2.2 AA, automatic) | Pass on every screen checked, in all six themes, light and dark |
 | Production build | Pass |
 
 These use a real Postgres and a real Better Auth server running locally. The results on Neon are below.
@@ -52,7 +59,7 @@ These use a real Postgres and a real Better Auth server running locally. The res
 | Database calls on the first request after a start | 48 extra | 0 extra |
 | Database calls to save 50 blocks | About 50 | 2 |
 | Script for the first screen, compressed | 161 KB, in one file, sent uncompressed | About 140 KB, in cached parts, sent compressed |
-| Main content on a slowed phone | Not measured | 1.7 s first visit, 0.7 s after |
+| Main content on a slowed phone | Not measured | 1.7 s first visit, 0.7 s after (measured before the last redesign) |
 
 ## Rehearsal on Neon
 
@@ -101,6 +108,8 @@ In that last run the recipe test failed. Its shortcut changes the database direc
 
 ## Not verified
 
+- Migration `0003`, sharing, own modes and the themes on Neon.
+- The notepad beside the real ChatGPT while signed in there, and its window that stays on top. The tests use an ordinary window.
 - Emails arriving in a real inbox. The codes and links were checked, not the delivery.
 - Anything on a hosted service, including schedules and shutdown.
 - Restoring a Neon branch, which is the way back after the production migration.
@@ -114,7 +123,7 @@ In that last run the recipe test failed. Its shortcut changes the database direc
 - The page list has no paging, and search has no index. Both were fast with 3,000 pages.
 - A leftover `demo_items` table stays until the owner agrees to delete it.
 - There is no error tracker or alerting.
-- The editor has no rich text, images or drag-and-drop. The assistant understands set phrases, not free language.
+- The editor has no rich text or images. The assistant understands set phrases, not free language.
 
 ## Needed to launch
 
@@ -125,5 +134,5 @@ Steps are in [DEPLOYMENT.md](DEPLOYMENT.md).
 3. The site address, to add to Neon Auth's trusted domains.
 4. An email sender (SMTP) for reset links and codes.
 5. A decision on whether sign-in needs a confirmed email address.
-6. Approval to make a backup branch and migrate the production database.
+6. A rehearsal of migration `0003` on a temporary branch, then approval to make a backup branch and migrate the production database.
 7. Approval to deploy, and to remove the old `orbyt-api` service.

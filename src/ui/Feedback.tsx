@@ -1,11 +1,13 @@
 import { CircleAlert, TriangleAlert, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { confirmStore, dismissToast, toastStore, useStore } from '../state/feedback'
 import { Button } from './Button'
 import { Dialog } from './Dialog'
 import { Field } from './Field'
+import { HoldButton } from './HoldButton'
+import { still } from './motion'
 
-export function EmptyState({ title, children, actions, level: Heading = 'h2' }: { title: string; children?: ReactNode; actions?: ReactNode; level?: 'h2' | 'h3' }) {
+export function EmptyState({ title, children, actions, level: Heading = 'h2' }: { title: string; children?: ReactNode; actions?: ReactNode; level?: 'h1' | 'h2' | 'h3' }) {
   return (
     <div className="empty">
       <Heading>{title}</Heading>
@@ -44,6 +46,33 @@ export function Skeleton({ lines = 4, label = 'Loading' }: { lines?: number; lab
   )
 }
 
+/** Shows a placeholder until the content is there, then lets one dissolve into the other. */
+export function Handoff({ ready, skeleton, className = '', children }: { ready: boolean; skeleton: ReactNode; className?: string; children: ReactNode }) {
+  const [phase, setPhase] = useState<'waiting' | 'handing' | 'done'>(ready ? 'done' : 'waiting')
+  if (ready && phase === 'waiting') setPhase(still() ? 'done' : 'handing')
+  if (!ready && phase !== 'waiting') setPhase('waiting')
+  useEffect(() => {
+    if (phase !== 'handing') return
+    const timer = setTimeout(() => setPhase('done'), 320)
+    return () => clearTimeout(timer)
+  }, [phase])
+  if (!ready) return skeleton
+  return (
+    <div className={`handoff ${phase === 'handing' ? 'is-handing' : ''} ${className}`}>
+      {children}
+      {phase === 'handing' && <div className="handoff-out" inert>{skeleton}</div>}
+    </div>
+  )
+}
+
+/** A count that jumps a little when it changes. */
+export function Count({ value, label }: { value: number; label?: string }) {
+  const [shown, setShown] = useState({ value, changes: 0 })
+  if (shown.value !== value) setShown({ value, changes: shown.changes + 1 })
+  if (!value) return null
+  return <span key={shown.changes} className={`count${shown.changes ? ' is-popping' : ''}`}>{value}{label && <span className="visually-hidden"> {label}</span>}</span>
+}
+
 export function Toasts() {
   const toasts = useStore(toastStore)
   const ref = useRef<HTMLDivElement>(null)
@@ -58,8 +87,9 @@ export function Toasts() {
     <>
       <div className="visually-hidden" role="status" aria-live="polite">{toasts.at(-1)?.message}</div>
       <div ref={ref} popover="manual" className="toasts">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast${t.kind === 'error' ? ' toast-error' : ''}`}>
+        {toasts.map((t, i) => (
+          // The newest lies on top. Pointing at the stack, or moving focus into it, spreads it out.
+          <div key={t.id} className={`toast${t.kind === 'error' ? ' toast-error' : ''}`} style={{ '--behind': toasts.length - 1 - i } as CSSProperties}>
             <span>{t.message}</span>
             {t.action && (
               <button type="button" onClick={() => { dismissToast(t.id); t.action!.run() }}>{t.action.label}</button>
@@ -83,11 +113,13 @@ function ConfirmBody({ request }: { request: NonNullable<ReturnType<typeof confi
   const ready = !request.typeToConfirm || typed === request.typeToConfirm
   return (
     <Dialog
-      title={request.title} onClose={() => request.answer(false)} onSubmit={() => ready && request.answer(true)}
+      title={request.title} onClose={() => request.answer(false)} onSubmit={() => { if (ready && !request.danger) request.answer(true) }}
       footer={
         <>
           <Button onClick={() => request.answer(false)} data-autofocus={request.typeToConfirm ? undefined : true}>Cancel</Button>
-          <Button type="submit" variant={request.danger ? 'danger' : 'primary'} disabled={!ready}>{request.action}</Button>
+          {request.danger
+            ? <HoldButton disabled={!ready} onConfirm={() => request.answer(true)}>{request.action}</HoldButton>
+            : <Button type="submit" variant="primary">{request.action}</Button>}
         </>
       }
     >

@@ -101,6 +101,10 @@ export function toErrorResponse(err) {
       log: true,
     };
   }
+  // Something was filed under a mode that has been renamed or deleted in the meantime.
+  if (err?.code === '23503' && /_mode_fkey$/.test(err.constraint ?? '')) {
+    return { status: 400, body: { ok: false, code: 'unknown_mode', error: 'That mode isn’t there any more. Choose another one.' }, log: false };
+  }
   return { status: 500, body: { ok: false, code: 'internal', error: 'Something went wrong on our side. Please try again.' }, log: true };
 }
 

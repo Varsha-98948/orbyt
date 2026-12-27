@@ -1,15 +1,20 @@
-import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, GripVertical, MessageCircleQuestion, Plus, Trash2 } from 'lucide-react'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Block, Page } from '../lib/types'
 import { IconButton } from '../ui/Button'
 import { Menu, MenuDivider, MenuItem, MenuLabel, placeNear } from '../ui/Menu'
+import { useDragLift } from '../ui/motion'
+import { pulse } from '../state/ui'
 import { actions, useWorkspace } from '../state/workspace'
+import { askAbout } from '../study/pad'
 import { BLOCK_KINDS, LANGUAGES, kindOf, type BlockKind } from './blockTypes'
-import { applyMarker, joinBackward, listNumbers, moveBlock, newBlock, pasteText, removeBlock, setType, splitBlock, type Edit } from './blocks'
+import { applyMarker, insertBlocks, joinBackward, listNumbers, moveBlock, newBlock, removeBlock, setType, splitBlock, type Edit } from './blocks'
+import { readClipboard, worthReading } from './importText'
 import { findLinks, followLink, renderText } from './linkText'
 import type { DocumentState, PageDocument } from './pageDocument'
 import './editor.css'
 
+const NO_PAGES: Page[] = []
 interface Suggestion { key: string; label: string; hint?: string; icon?: React.ReactNode; pick: () => void }
 interface Snapshot { blocks: Block[]; focus?: Edit['focus'] }
 
@@ -30,8 +35,10 @@ function readTrigger(block: Block | undefined, cursor: number): { kind: 'type' |
   return type && cursor === block.content.length ? { kind: 'type', query: type[1] } : null
 }
 
-export function BlockEditor({ doc, state, page }: { doc: PageDocument; state: DocumentState; page: Page }) {
-  const { pages } = useWorkspace()
+/** `mode` is missing for a page that belongs to someone else, where links to your own pages would lead nowhere. */
+export function BlockEditor({ doc, state, page }: { doc: PageDocument; state: DocumentState; page: { id: string; mode?: string } }) {
+  const own = useWorkspace().pages
+  const pages = page.mode === undefined ? NO_PAGES : own
   const { blocks, epoch } = state
   const root = useRef<HTMLDivElement>(null)
   const latest = useRef(blocks)
@@ -90,7 +97,8 @@ export function BlockEditor({ doc, state, page }: { doc: PageDocument; state: Do
     focusBlock(id, at)
   })
 
-  const trigger = cursor && !dismissed ? readTrigger(blocks.find((b) => b.id === cursor.id), cursor.at) : null
+  const typed = cursor && !dismissed ? readTrigger(blocks.find((b) => b.id === cursor.id), cursor.at) : null
+  const trigger = typed?.kind === 'page' && page.mode === undefined ? null : typed
 
   const suggestions = useMemo<Suggestion[]>(() => {
     if (!trigger || !cursor) return []
@@ -125,7 +133,7 @@ export function BlockEditor({ doc, state, page }: { doc: PageDocument; state: Do
         key: 'new', label: `Create “${title}”`, icon: <Plus aria-hidden />,
         pick: () => {
           insert(title)
-          void actions.createPage({ title, mode: page.mode, parent_page_id: page.id }, { open: false }).catch(() => {})
+          void actions.createPage({ title, mode: page.mode!, parent_page_id: page.id }, { open: false }).catch(() => {})
         },
       })
     }
@@ -215,7 +223,9 @@ export function BlockEditor({ doc, state, page }: { doc: PageDocument; state: Do
 
   const onPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>, id: string) => {
     const index = latest.current.findIndex((b) => b.id === id)
-    const edit = pasteText(latest.current, index, e.currentTarget.selectionStart, e.currentTarget.selectionEnd, e.clipboardData.getData('text/plain'))
+    // One line of plain text is left to the browser, which keeps its own undo.
+    if (!/\n/.test(e.clipboardData.getData('text/plain').trim()) && !worthReading(e.clipboardData.getData('text/html'))) return
+    const edit = insertBlocks(latest.current, index, e.currentTarget.selectionStart, e.currentTarget.selectionEnd, readClipboard(e.clipboardData))
     if (!edit) return
     e.preventDefault()
     commit(edit)
@@ -229,18 +239,24 @@ export function BlockEditor({ doc, state, page }: { doc: PageDocument; state: Do
     if (action.do === 'type') commit({ blocks: setType(all, index, action.kind.type, action.kind.level), focus: { id, at: block.content.length } })
     else if (action.do === 'move') commit({ blocks: moveBlock(all, index, action.by), focus: { id, at: 0 } })
     else if (action.do === 'delete') commit(removeBlock(all, index))
-    else if (action.do === 'set') commit({ blocks: all.map((b) => (b.id === id ? { ...b, properties: { ...b.properties, ...action.properties } } : b)) })
+    else if (action.do === 'set') {
+      if (action.properties.checked) pulse(!all.some((b) => b.type === 'checklist' && b.id !== id && !b.properties.checked && b.content.trim()))
+      commit({ blocks: all.map((b) => (b.id === id ? { ...b, properties: { ...b.properties, ...action.properties } } : b)) })
+    }
     else {
       const added = action.do === 'duplicate' ? { ...block, id: crypto.randomUUID() } : newBlock()
       commit({ blocks: [...all.slice(0, index + 1), added, ...all.slice(index + 1)], focus: { id: added.id, at: added.content.length } })
     }
   }, [commit])
 
+  const rows = useRef<HTMLDivElement>(null)
+  const lift = useDragLift(rows, (from, to) => act(latest.current[from].id, { do: 'move', by: to - from }))
+
   const last = blocks[blocks.length - 1]
   return (
     <div className="editor" ref={root}>
       <div
-        role="group" aria-label="Page content"
+        ref={rows} role="group" aria-label="Page content"
         onKeyDownCapture={onMenuKey}
         onSelect={(e) => {
           const el = e.target as HTMLTextAreaElement
@@ -255,7 +271,7 @@ export function BlockEditor({ doc, state, page }: { doc: PageDocument; state: Do
             key={block.id} block={block} number={numbers[i]} first={i === 0} last={i === blocks.length - 1} pages={pages}
             placeholder={blocks.length === 1 || cursor?.id === block.id ? (PLACEHOLDER[block.type] ?? 'Write, or type / for headings, lists and more') : (PLACEHOLDER[block.type] ?? '')}
             suggesting={cursor?.id === block.id && suggestions.length > 0 ? listId : undefined} active={selected}
-            onChange={onChange} onKeyDown={onKeyDown} onPaste={onPaste} act={act}
+            onChange={onChange} onKeyDown={onKeyDown} onPaste={onPaste} act={act} lift={lift}
           />
         ))}
       </div>
@@ -285,7 +301,7 @@ export function BlockEditor({ doc, state, page }: { doc: PageDocument; state: Do
 
 type BlockAction =
   | { do: 'type'; kind: BlockKind }
-  | { do: 'move'; by: -1 | 1 }
+  | { do: 'move'; by: number }
   | { do: 'delete' | 'duplicate' | 'add' }
   | { do: 'set'; properties: Block['properties'] }
 
@@ -302,19 +318,20 @@ interface RowProps {
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>, id: string) => void
   onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>, id: string) => void
   act: (id: string, action: BlockAction) => void
+  lift: (e: React.PointerEvent<HTMLElement>) => void
 }
 
-const BlockRow = memo(function BlockRow({ block, number, first, last, pages, placeholder, suggesting, active, onChange, onKeyDown, onPaste, act }: RowProps) {
+const BlockRow = memo(function BlockRow({ block, number, first, last, pages, placeholder, suggesting, active, onChange, onKeyDown, onPaste, act, lift }: RowProps) {
   const { type, content, properties } = block
   const checked = properties.checked === true
   const kind = kindOf(block)
   return (
-    <div className={`block block-${kind.key}${checked && type === 'checklist' ? ' is-done' : ''}`}>
+    <div data-key={block.id} className={`block block-${kind.key}${checked && type === 'checklist' ? ' is-done' : ''}`}>
       <div className="block-tools">
         <IconButton size="small" label="Add a line below" icon={<Plus />} tabIndex={-1} onClick={() => act(block.id, { do: 'add' })} />
         <Menu
           label="Block options"
-          trigger={(props) => <IconButton size="small" label={`Options for this ${NAME[type].toLowerCase()}`} title="Options" icon={<GripVertical />} {...props} />}
+          trigger={(props) => <IconButton size="small" label={`Options for this ${NAME[type].toLowerCase()}`} title="Options. Drag to move" className="block-grip" icon={<GripVertical />} {...props} onPointerDown={lift} />}
         >
           <MenuLabel>Turn into</MenuLabel>
           {BLOCK_KINDS.map((k) => (
@@ -324,6 +341,7 @@ const BlockRow = memo(function BlockRow({ block, number, first, last, pages, pla
           <MenuItem icon={<ArrowUp aria-hidden />} disabled={first} onSelect={() => act(block.id, { do: 'move', by: -1 })}>Move up</MenuItem>
           <MenuItem icon={<ArrowDown aria-hidden />} disabled={last} onSelect={() => act(block.id, { do: 'move', by: 1 })}>Move down</MenuItem>
           <MenuItem icon={<Copy aria-hidden />} onSelect={() => act(block.id, { do: 'duplicate' })}>Duplicate</MenuItem>
+          {content.trim() && <MenuItem icon={<MessageCircleQuestion aria-hidden />} onSelect={() => askAbout(content)}>Ask ChatGPT about this</MenuItem>}
           <MenuItem icon={<Trash2 aria-hidden />} danger onSelect={() => act(block.id, { do: 'delete' })}>Delete</MenuItem>
         </Menu>
       </div>

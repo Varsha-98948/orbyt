@@ -17,11 +17,12 @@ Browser ── sign in, get a token ──────────► Neon Auth
 | Folder | Holds |
 | --- | --- |
 | `server/routes` | HTTP endpoints: read input, call a service, shape the answer |
-| `server/services` | Rules and SQL for pages, interface settings, recipes, blueprints, scheduling, the assistant |
+| `server/services` | Rules and SQL for pages, modes, sharing, interface settings, recipes, scheduling, the assistant |
 | `server/lib` | Database access, sign-in checks, migrations, HTTP helpers, validation, dates |
 | `migrations` | Numbered SQL files, the only place that changes the schema |
 | `src/screens`, `src/dialogs`, `src/shell` | What the user sees: screens, dialogs, and the frame around them |
-| `src/editor` | The block editor and its saving |
+| `src/editor` | The block editor, its saving, the read-only view of a page, and reading pasted text |
+| `src/study` | The notepad that floats over ChatGPT |
 | `src/state` | Signed-in session, loaded workspace, messages |
 | `src/ui`, `src/styles` | Shared components and design tokens |
 | `src/lib` | API client, router, dates, commands, types |
@@ -40,7 +41,7 @@ If the keys or the database can't be reached, the answer is 503, not 401, so an 
 
 ## Data ownership
 
-Every row belongs to a user, and every query filters on the signed-in user's ID. The one exception is a shared blueprint: it can be read (or edited, if allowed) by a person whose *confirmed* email address it was shared with.
+Every row belongs to a user, and every query filters on the signed-in user's ID. The one exception is a shared page; `server/services/sharing.js` is the only place that decides who may open one.
 
 `scripts/app-role.sql` creates a database role that can work with Orbyt's rows but can't change tables, accounts or migrations. The production server should connect with it.
 
@@ -66,9 +67,25 @@ Each open page has one `PageDocument` (`src/editor/pageDocument.ts`), which live
 
 Blocks keep their IDs between saves, so tasks shown on the home screen stay linked.
 
-## Blueprints and setups
+## Sharing a page
 
-A **setup** is the live home and sidebar of a user. A **blueprint** is a stored copy. Using one copies it into a mode, and keeps the previous setup so it can be undone. Editing a blueprint's name or description never touches its stored setup; replacing that is a separate choice. A version number stops two editors from overwriting each other.
+- **With a person:** the owner gives an email address and a role, view or edit. It counts only for someone who signed in with that address and *confirmed* it. Orbyt sends no email; the owner passes on the address of the page. Someone who may edit can change the title, icon and text, but not move, share or delete the page. The mode, links and other pages of the owner are never sent to them.
+- **With a link:** `/s/<token>` shows that one page to anyone, without its owner or anything around it. The token is random. Turning the link off ends it, and turning it on again makes a new one.
+- **Both at once:** while a shared page is open, the app asks every 5 seconds whether it changed, and stops after two minutes without activity. Edits by two people go through the same merging as edits in two tabs.
+
+Pages inside a shared page are not shared.
+
+## Modes
+
+A mode is a name, a tone and a symbol in `workspace_modes`. Pages, deadlines, recipes and the open mode refer to it by name with foreign keys, so a rename reaches all of them. Personal can't be renamed or deleted, and takes over what was in a deleted mode.
+
+Blueprints, which came before sharing and custom modes, are gone from the app. Their tables are untouched and are part of the data export.
+
+## Study with ChatGPT
+
+ChatGPT doesn't allow other sites to show it inside them, so Orbyt opens a small notepad window that stays on top (Document Picture-in-Picture), or an ordinary window where the browser has no such thing. It is drawn by the same React app and writes through the same page document as the editor. Nothing is sent to ChatGPT except a question the user types, in the address that is opened, or a block they choose "Ask ChatGPT about this" for.
+
+`src/editor/importText.ts` turns pasted HTML or Markdown into blocks. HTML is parsed without running anything in it, and only text is kept.
 
 ## Scheduled recipes
 
@@ -90,4 +107,8 @@ There are no "down" files. To go back, restore the Neon branch made before migra
 
 ## Design system
 
-Tokens are in `src/styles/tokens.css`, with light and dark values side by side. Each mode has one colour, which becomes the accent while it is active. Shared components in `src/ui` cover buttons, fields, dialogs, menus, tabs, messages and empty, loading and error states. Dialogs use the browser's own `<dialog>`. Shadows are used only for things that float.
+One idea runs through every screen: a dark sheet with light coming over its edge. The light stands where the sun is in the day (`src/ui/sun.ts`), and its colour is the colour of action. On the home screen and before signing in, the edge is curved.
+
+Tokens are in `src/styles/tokens.css`, with light and dark values side by side. Dark is the default. `data-tone` sets the colours of a mode for everything inside it. `data-look` is the theme: it may change the paper, type, corners and light, but never what a token means. The build turns `light-dark()` into variables that are fixed where they are declared, so check every look in the production build, in light too. The `sky` class is for things on the dark frame, which stays dark in both themes, and `lit` and `glow` draw the edge. The colours that mark a mode were checked together for colour-blind readers; check again after changing one. Each look draws its own moving backdrop in `src/ui/Backdrop.tsx`, one small WebGL shader. It is calmed wherever there is text, stands still with reduced motion, and leaves plain colour if WebGL is missing. The title of a screen or dialog and large figures use Bodoni Moda in most looks; everything else uses Schibsted Grotesk.
+
+Movement is in `src/ui/motion.ts` and the easing tokens. Everything works without it when reduced motion is asked for, and everything that can be dragged or swiped also has a button or menu item. Deleting for good needs the button to be held (`src/ui/HoldButton.tsx`); the keyboard and assistive technology can do the same. Shared components in `src/ui` cover buttons, fields, dialogs, menus, tabs, messages and empty, loading and error states. Dialogs use the browser's own `<dialog>`. Shadows are used only for things that float.

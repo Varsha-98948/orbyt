@@ -2,9 +2,9 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../lib/api'
 import { ACTION_LABELS, DAYS, DAY_NAMES, DUE_OPTIONS, emptyStep } from '../lib/recipes'
-import { RECIPE_TEMPLATES } from '../lib/templates'
+import { RECIPE_TEMPLATES, forModes } from '../lib/templates'
 import { TOOLS } from '../lib/tools'
-import { MODES, type ActionId, type Mode, type RecipeCondition, type RecipeDraft, type RecipeStep } from '../lib/types'
+import type { ActionId, Mode, RecipeCondition, RecipeDraft, RecipeStep } from '../lib/types'
 import { toast } from '../state/feedback'
 import { actions, useWorkspace } from '../state/workspace'
 import { Button, IconButton } from '../ui/Button'
@@ -20,10 +20,10 @@ const blank = (mode: Mode): RecipeDraft => ({
 const WEEKDAY_NAMES = DAYS.map((d) => DAY_NAMES[d])
 
 export default function RecipeDialog({ onClose, recipeId, template }: { onClose: () => void; recipeId?: string; template?: number }) {
-  const { recipes, settings, workspace } = useWorkspace()
+  const { recipes, settings, workspace, modes } = useWorkspace()
   const existing = recipes.find((r) => r.id === recipeId)
   const [draft, setDraft] = useState<RecipeDraft>(() => {
-    const from = existing ?? (template === undefined ? blank(settings.active_mode) : RECIPE_TEMPLATES[template])
+    const from = existing ?? (template === undefined ? blank(settings.active_mode) : forModes(RECIPE_TEMPLATES[template], modes.map((m) => m.name), settings.active_mode))
     const { name, description, mode, enabled, trigger_type, trigger_config, conditions, actions: steps, failure_policy } = from
     return { name, description, mode, enabled, trigger_type, trigger_config, conditions: conditions.filter((c) => c.field !== 'always'), actions: steps, failure_policy }
   })
@@ -134,11 +134,11 @@ export default function RecipeDialog({ onClose, recipeId, template }: { onClose:
 }
 
 function StepFields({ step, mode, onChange }: { step: RecipeStep; mode: Mode; onChange: (params: RecipeStep['params']) => void }) {
-  const { pages, deadlines } = useWorkspace()
+  const { pages, deadlines, modes } = useWorkspace()
   const p = step.params
   const text = (name: string) => ({ value: String(p[name] ?? ''), onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => onChange({ [name]: e.target.value }) })
   const modeSelect = (name: string, label = 'Mode') => (
-    <Field label={label}><select {...text(name)}>{MODES.map((m) => <option key={m}>{m}</option>)}</select></Field>
+    <Field label={label}><select {...text(name)}>{modes.map((m) => <option key={m.name}>{m.name}</option>)}</select></Field>
   )
   const pageSelect = (
     <Field label="Page"><select required {...text('page_id')}><option value="" disabled>Choose a page</option><PageOptions pages={pages} first={mode} /></select></Field>
@@ -194,6 +194,7 @@ const CONDITIONS: [RecipeCondition['field'], string][] = [['day_of_week', 'The d
 const newCondition = (field: RecipeCondition['field']): RecipeCondition => (field === 'day_of_week' ? { field, operator: 'equals', value: 'Monday' } : { field, operator: 'gte', value: 1 })
 
 function Conditions({ value, onChange }: { value: RecipeCondition[]; onChange: (v: RecipeCondition[]) => void }) {
+  const { modes } = useWorkspace()
   const set = (i: number, c: RecipeCondition) => onChange(value.map((x, j) => (j === i ? c : x)))
   return (
     <div className="conditions">
@@ -206,7 +207,7 @@ function Conditions({ value, onChange }: { value: RecipeCondition[]; onChange: (
           </select>
           {c.field === 'day_of_week' || c.field === 'mode' ? (
             <select className="input" aria-label="Value" value={String(c.value)} onChange={(e) => set(i, { ...c, value: e.target.value })}>
-              {(c.field === 'mode' ? MODES : WEEKDAY_NAMES).map((d) => <option key={d}>{d}</option>)}
+              {(c.field === 'mode' ? modes.map((m) => m.name) : WEEKDAY_NAMES).map((d) => <option key={d}>{d}</option>)}
             </select>
           ) : (
             <input className="input" type="number" min={0} max={100000} required aria-label="Number" value={c.value ?? 0} onChange={(e) => set(i, { ...c, value: e.target.valueAsNumber })} />

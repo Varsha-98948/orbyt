@@ -16,7 +16,8 @@ const visible = (settings, mode) => {
 describe('first sign-in', () => {
   it('returns a usable workspace straight away', () => {
     expect(user.boot.created).toBe(true);
-    expect(user.boot.pages).toHaveLength(4);
+    expect(user.boot.modes).toEqual([{ name: 'Personal', tone: 'rose', symbol: 'crescent' }]);
+    expect(user.boot.pages).toHaveLength(2);
     expect(user.boot.tasks.length).toBeGreaterThan(0);
     expect(user.boot.workspace).toMatchObject({ timezone: 'Asia/Kolkata', onboarded_at: null });
     expect(user.boot.settings.dashboard_layout.widgets.length).toBeGreaterThan(3);
@@ -26,7 +27,7 @@ describe('first sign-in', () => {
     await user.api('PATCH', '', { onboarded: true });
     const again = (await user.api('GET', '/bootstrap?tz=Europe/Paris')).body;
     expect(again.created).toBe(false);
-    expect(again.pages).toHaveLength(4);
+    expect(again.pages).toHaveLength(2);
     expect(again.workspace.onboarded_at).toBeTruthy();
     expect(again.workspace.timezone).toBe('Asia/Kolkata');
   });
@@ -35,7 +36,7 @@ describe('first sign-in', () => {
     const fresh = await h.signUp({ bootstrap: false });
     const all = await Promise.all(Array.from({ length: 8 }, () => fresh.api('GET', '/bootstrap?tz=UTC')));
     expect(all.map((r) => r.status)).toEqual(Array(8).fill(200));
-    expect((await fresh.api('GET', '/pages')).body.pages).toHaveLength(4);
+    expect((await fresh.api('GET', '/pages')).body.pages).toHaveLength(2);
   });
 
   it('repairs missing settings without touching pages', async () => {
@@ -44,7 +45,7 @@ describe('first sign-in', () => {
     await h.pg.query('DELETE FROM public.workspace_interface_settings WHERE user_id = $1', [fresh.id]);
     const boot = (await fresh.api('GET', '/bootstrap')).body;
     expect(boot.settings.dashboard_layout.widgets.length).toBeGreaterThan(3);
-    expect(boot.pages).toHaveLength(3);
+    expect(boot.pages).toHaveLength(1);
   });
 });
 
@@ -144,7 +145,7 @@ describe('account data', () => {
   it('exports everything and deletes only after confirmation', async () => {
     const fresh = await h.signUp();
     const data = (await fresh.api('GET', '/export')).body;
-    expect(data.pages).toHaveLength(4);
+    expect(data.pages).toHaveLength(2);
     expect(data.pages[0].blocks.length).toBeGreaterThan(0);
     expect((await fresh.api('DELETE', '', { confirm: 'nope' })).status).toBe(400);
     expect((await fresh.api('DELETE', '', { confirm: fresh.boot.workspace.name })).status).toBe(200);

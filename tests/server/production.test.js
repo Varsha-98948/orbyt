@@ -77,7 +77,7 @@ describe('the production server', () => {
     expect(stored).toMatchObject({ content: 'kumquat’s “quoted” \\ text', properties: { checked: true } });
     expect((await save('stale', loaded.revision)).status).toBe(409);
     expect((await app.api('GET', '/api/workspace/search?q=kumquat&mode=all')).body.results.length).toBeGreaterThan(0);
-    const due = (await app.api('POST', '/api/workspace/deadlines', { title: 'Due', due_date: '2030-01-02', mode: 'Work' })).body.deadline;
+    const due = (await app.api('POST', '/api/workspace/deadlines', { title: 'Due', due_date: '2030-01-02', mode: 'Personal' })).body.deadline;
     expect(due.due_date).toBe('2030-01-02');
     expect((await app.api('GET', '/api/workspace/analytics')).status).toBe(200);
   });

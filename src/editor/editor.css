@@ -1,8 +1,8 @@
-.editor { font-size: var(--text-lg); line-height: 1.65; display: flex; flex-direction: column; flex: 1; }
+.editor { font-size: 1.0625rem; line-height: 1.65; display: flex; flex-direction: column; flex: 1; }
 .block { position: relative; display: flex; align-items: flex-start; gap: var(--s3); padding: 0.1875rem 0; }
 .block-text { flex: 1; min-width: 0; }
 .block .marker { flex: none; min-width: 1.125rem; color: var(--muted); }
-.block .check { margin-top: 0.27rem; }
+.block .check { margin-top: 0.22rem; }
 
 /* The field and its mirror share one cell, so the field is always exactly as tall as its text. */
 .grow { display: grid; }
@@ -12,9 +12,9 @@
 .grow-text { position: relative; z-index: 1; pointer-events: none; }
 .grow-text a { pointer-events: auto; }
 
-.block-heading-1 { font-size: 1.625rem; font-weight: 680; line-height: 1.3; letter-spacing: -0.012em; padding-top: var(--s5); }
-.block-heading-2 { font-size: 1.25rem; font-weight: 680; line-height: 1.35; padding-top: var(--s4); }
-.block-heading-3 { font-size: 1.0625rem; font-weight: 680; line-height: 1.4; padding-top: var(--s3); }
+.block-heading-1 { font-size: 1.75rem; font-weight: 580; line-height: 1.25; letter-spacing: -0.03em; padding-top: var(--s5); }
+.block-heading-2 { font-size: 1.375rem; font-weight: 580; line-height: 1.35; letter-spacing: -0.02em; padding-top: var(--s4); }
+.block-heading-3 { font-size: 1.125rem; font-weight: 600; line-height: 1.4; letter-spacing: -0.01em; padding-top: var(--s3); }
 .block:first-child { padding-top: 0; }
 .is-done .grow-text { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line-strong); }
 .block-code .block-text { background: var(--sunken); border-radius: var(--radius); padding: var(--s2) var(--s3) var(--s3); }
@@ -40,3 +40,10 @@
   .block-tools .btn { width: 1.75rem; }
   .block-tools > .btn:first-child { display: none; }
 }
+
+/* Reading */
+.page-view .block { overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; }
+.page-view h2.block, .page-view h3.block, .page-view h4.block { display: block; text-wrap: balance; }
+.page-view pre { margin: 0; font-family: var(--mono); font-size: var(--text-sm); line-height: 1.6; white-space: pre-wrap; tab-size: 2; }
+.check-mark { flex: none; width: 1.1875rem; height: 1.1875rem; margin-top: 0.28rem; border: 1.5px solid var(--line-strong); border-radius: 50%; }
+.check-mark.is-on { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 3px var(--bg); }

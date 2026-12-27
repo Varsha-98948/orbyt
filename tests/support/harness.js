@@ -47,7 +47,7 @@ export async function startHarness({ limits = { perUser: 1e6, perClient: 1e6 }, 
 
   let n = 0;
   /** Signs up through the real auth server and returns a client that uses the token it issues. */
-  const signUp = async ({ email = `user${++n}@example.com`, name = 'Test User', bootstrap = true, verified = false } = {}) => {
+  const signUp = async ({ email = `user${++n}@example.com`, name = 'Test User', bootstrap = true, verified = false, modes = true } = {}) => {
     const res = await authRequest('/sign-up/email', { body: { email, password: 'correct horse battery', name } });
     if (!res.ok) throw new Error(`sign-up failed: ${await res.text()}`);
     const { user } = await res.json();
@@ -61,6 +61,7 @@ export async function startHarness({ limits = { perUser: 1e6, perClient: 1e6 }, 
       const boot = await api('GET', '/bootstrap?tz=Asia/Kolkata');
       if (boot.status !== 200) throw new Error(JSON.stringify(boot.body));
       client.boot = boot.body;
+      if (modes) await addModes(stack.pg, user.id);
     }
     return client;
   };
@@ -74,5 +75,12 @@ export async function startHarness({ limits = { perUser: 1e6, perClient: 1e6 }, 
     },
   };
 }
+
+/** Three more modes next to Personal, for tests that keep areas apart. */
+export const addModes = (pg, userId) => pg.query(
+  `INSERT INTO public.workspace_modes (user_id, name, tone, symbol, position)
+   VALUES ($1, 'Work', 'indigo', 'bands', 1), ($1, 'Study', 'amber', 'ring', 2), ($1, 'Projects', 'green', 'moon', 3) ON CONFLICT DO NOTHING`,
+  [userId]
+);
 
 export const block = (content, type = 'paragraph', properties = {}) => ({ id: crypto.randomUUID(), type, content, properties });

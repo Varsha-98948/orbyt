@@ -1,33 +1,35 @@
-import { ChartNoAxesColumn, ChevronRight, ChevronsUpDown, FileText, House, LayoutTemplate, LogOut, Monitor, Moon, PanelLeft, Plus, Search, Settings, Sun, Workflow, type LucideIcon } from 'lucide-react'
+import { ChartNoAxesColumn, ChevronRight, ChevronsUpDown, FileText, House, LogOut, Monitor, Moon, Palette, PanelLeft, Plus, Search, Settings, Sun, Workflow, type LucideIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { MOD } from '../lib/commands'
 import { pagePath, useRoute, type Route } from '../lib/router'
-import { MODES, type Page } from '../lib/types'
+import type { Page, SharedPage } from '../lib/types'
 import { useStore } from '../state/feedback'
 import { signOut } from '../state/session'
-import { drawerStore, openDialog, setTheme, themeStore } from '../state/ui'
-import { actions, useWorkspace } from '../state/workspace'
+import { drawerStore, openDialog, themeStore } from '../state/ui'
+import { useWorkspace } from '../state/workspace'
 import { IconButton } from '../ui/Button'
 import { Link } from '../ui/Link'
 import { Menu, MenuDivider, MenuItem, MenuLabel } from '../ui/Menu'
-import { ModeGlyph } from '../ui/Mode'
+import { ModeSwitch, OrbytMark } from '../ui/Mode'
+import { useGlide } from '../ui/motion'
+import { changeTheme } from '../ui/reveal'
 
 const NAV: Record<string, { to: string; icon: LucideIcon; route: Route['name'][] }> = {
   nav_home: { to: '/', icon: House, route: ['home'] },
   nav_pages: { to: '/pages', icon: FileText, route: ['pages'] },
   nav_automations: { to: '/automations', icon: Workflow, route: ['automations'] },
-  nav_blueprints: { to: '/blueprints', icon: LayoutTemplate, route: ['blueprints'] },
   nav_analytics: { to: '/insights', icon: ChartNoAxesColumn, route: ['insights'] },
   nav_settings: { to: '/settings', icon: Settings, route: ['settings'] },
 }
 
 export function Sidebar() {
-  const { settings, workspace, pages, user } = useWorkspace()
+  const { settings, workspace, pages, shared, user } = useWorkspace()
   const route = useRoute()
   const mode = settings.active_mode
   const openPage = route.name === 'page' ? route.id : null
   const inMode = useMemo(() => pages.filter((p) => p.mode === mode), [pages, mode])
   const pinned = pages.filter((p) => p.pinned)
+  const nav = useGlide<HTMLElement>('.nav-item[aria-current]:not(.nav-pinned *)')
 
   return (
     <div
@@ -36,25 +38,18 @@ export function Sidebar() {
       onClick={(e) => { if ((e.target as HTMLElement).closest('a')) drawerStore.set(false) }}
     >
       <Link to="/" className="brand">
-        <ModeGlyph mode={mode} className="brand-glyph" />
+        <OrbytMark />
         <span className="truncate">{workspace.name}</span>
       </Link>
 
-      <fieldset className="mode-switch">
-        <legend className="visually-hidden">Mode</legend>
-        {MODES.map((m) => (
-          <label key={m} data-mode={m}>
-            <input type="radio" name="mode" checked={m === mode} onChange={() => void actions.setMode(m)} />
-            <span><ModeGlyph mode={m} colored={m === mode} />{m}</span>
-          </label>
-        ))}
-      </fieldset>
+      <ModeSwitch onAdd={() => drawerStore.set(false)} />
 
       <button type="button" className="search-button" onClick={() => { drawerStore.set(false); openDialog({ type: 'palette' }) }}>
         <Search aria-hidden /><span>Search</span><span className="keys" aria-hidden><kbd>{MOD}</kbd><kbd>K</kbd></span>
       </button>
 
-      <nav aria-label="Workspace" className="nav">
+      <nav aria-label="Workspace" className="nav" ref={nav}>
+        <i className="glide" aria-hidden />
         {settings.sidebar_preferences.sections.filter((s) => s.visible).map((s) => {
           if (s.id === 'pages_tree') return <PageTree key={s.id} label={s.label} pages={inMode} openPage={openPage} />
           if (s.id === 'quick_pinned') return pinned.length > 0 && <PageGroup key={s.id} label={s.label} pages={pinned} openPage={openPage} />
@@ -67,6 +62,7 @@ export function Sidebar() {
             </Link>
           )
         })}
+        {shared.length > 0 && <SharedGroup pages={shared} openPage={openPage} />}
       </nav>
 
       <AccountMenu name={user.name || user.email} email={user.email} />
@@ -76,7 +72,7 @@ export function Sidebar() {
 
 function PageGroup({ label, pages, openPage }: { label: string; pages: Page[]; openPage: string | null }) {
   return (
-    <section className="nav-group">
+    <section className="nav-group nav-pinned">
       <h2>{label}</h2>
       <ul>
         {pages.slice(0, 12).map((p) => (
@@ -87,7 +83,17 @@ function PageGroup({ label, pages, openPage }: { label: string; pages: Page[]; o
   )
 }
 
-const PageLink = ({ page, current }: { page: Page; current: boolean }) => (
+function SharedGroup({ pages, openPage }: { pages: SharedPage[]; openPage: string | null }) {
+  return (
+    <section className="nav-group nav-pinned">
+      <h2>Shared with me</h2>
+      <ul>{pages.slice(0, 12).map((p) => <li key={p.id}><PageLink page={p} current={p.id === openPage} /></li>)}</ul>
+      {pages.length > 12 && <Link className="nav-item nav-page" to="/pages">All {pages.length}</Link>}
+    </section>
+  )
+}
+
+const PageLink = ({ page, current }: { page: Pick<Page, 'id' | 'icon' | 'title'>; current: boolean }) => (
   <Link to={pagePath(page.id)} className="nav-item nav-page" aria-current={current ? 'page' : undefined}>
     <span className="page-icon" aria-hidden>{page.icon}</span><span className="truncate">{page.title}</span>
   </Link>
@@ -156,10 +162,12 @@ function AccountMenu({ name, email }: { name: string; email: string }) {
         </button>
       )}
     >
-      <MenuLabel>Theme</MenuLabel>
-      <MenuItem icon={<Monitor aria-hidden />} checked={theme === 'system'} onSelect={() => setTheme('system')}>Match device</MenuItem>
-      <MenuItem icon={<Sun aria-hidden />} checked={theme === 'light'} onSelect={() => setTheme('light')}>Light</MenuItem>
-      <MenuItem icon={<Moon aria-hidden />} checked={theme === 'dark'} onSelect={() => setTheme('dark')}>Dark</MenuItem>
+      <MenuItem icon={<Palette aria-hidden />} onSelect={() => { drawerStore.set(false); openDialog({ type: 'look' }) }}>Themes</MenuItem>
+      <MenuDivider />
+      <MenuLabel>Brightness</MenuLabel>
+      <MenuItem icon={<Monitor aria-hidden />} checked={theme === 'system'} onSelect={() => changeTheme('system')}>Match device</MenuItem>
+      <MenuItem icon={<Sun aria-hidden />} checked={theme === 'light'} onSelect={() => changeTheme('light')}>Light</MenuItem>
+      <MenuItem icon={<Moon aria-hidden />} checked={theme === 'dark'} onSelect={() => changeTheme('dark')}>Dark</MenuItem>
       <MenuDivider />
       <MenuItem icon={<PanelLeft aria-hidden />} onSelect={() => { drawerStore.set(false); openDialog({ type: 'sidebar' }) }}>Customise sidebar</MenuItem>
       <MenuItem icon={<LogOut aria-hidden />} onSelect={() => { drawerStore.set(false); void signOut() }}>Sign out</MenuItem>

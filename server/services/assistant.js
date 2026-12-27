@@ -1,4 +1,3 @@
-import { MODES } from '../lib/validate.js';
 import { WEEKDAYS, addDays, isDate, weekdayOf } from '../lib/dates.js';
 
 /**
@@ -93,11 +92,16 @@ export function findByName(items, wanted, nameOf) {
 
 const listNames = (items, nameOf) => items.slice(0, 4).map((i) => `“${nameOf(i)}”`).join(', ');
 
+/** Matches any of the user's modes by name, with or without a final "s". Longer names first. */
+const anyOf = (modes) => [...modes].sort((a, b) => b.length - a.length).map((m) => `${m.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&').replace(/s$/i, '')}s?`).join('|');
+const singular = (s) => s.toLowerCase().replace(/s$/, '');
+const namedMode = (modes, said) => modes.find((m) => m.toLowerCase() === said.toLowerCase()) ?? modes.find((m) => singular(m) === singular(said));
+
 /** Removes a trailing "in Work mode" and reports the mode. Bare words such as "Work Log" stay in the title. */
-function takeMode(s) {
-  const m = /\s+(?:in|to|under|for)\s+(?:the\s+|my\s+)?(work|personal|study|projects?)(\s+mode)?\s*$/i.exec(s);
+function takeMode(s, modes) {
+  const m = new RegExp(`\\s+(?:in|to|under|for)\\s+(?:the\\s+|my\\s+)?(${anyOf(modes)})(?:\\s+mode)?\\s*$`, 'iu').exec(s);
   if (!m) return { rest: s, mode: null };
-  const mode = MODES.find((x) => x.toLowerCase().startsWith(m[1].toLowerCase().replace(/s$/, '')));
+  const mode = namedMode(modes, m[1]);
   return { rest: s.slice(0, m.index).trim(), mode };
 }
 
@@ -114,25 +118,25 @@ const tidyTitle = (s) => s.replace(/^(?:called|named|titled|with\s+title|about|f
 
 /**
  * @param {string} input
- * @param {{ activeMode: string, today: string, pages: any[], deadlines: any[], recipes: any[], blueprints: any[] }} context
+ * @param {{ activeMode: string, today: string, modes: string[], pages: any[], deadlines: any[], recipes: any[] }} context
  */
-export function interpretCommand(input, { activeMode, today, pages = [], deadlines = [], recipes = [], blueprints = [] }) {
+export function interpretCommand(input, { activeMode, today, modes, pages = [], deadlines = [], recipes = [] }) {
   const clean = (input || '').trim().replace(/\s+/g, ' ').replace(/[.!?]+$/, '').replace(/^(?:please|can you|could you|hey orbyt,?|orbyt,?)\s+/i, '');
   if (!clean) return decline('unsupported', 'Type a command, such as “Create a page called Sprint planning”.');
   let m;
 
   // Switch mode
-  if ((m = /^(?:switch|change|go|move)(?:\s+(?:my\s+)?mode)?\s+to\s+(?:the\s+)?(work|personal|study|projects?)(?:\s+mode)?$/i.exec(clean)) ||
-      (m = /^(work|personal|study|projects?)\s+mode$/i.exec(clean))) {
-    const mode = MODES.find((x) => x.toLowerCase().startsWith(m[1].toLowerCase().replace(/s$/, '')));
-    return reply('switch_mode', `mode:switch-${mode.toLowerCase()}`, `Switch to ${mode}`, { mode });
+  if ((m = new RegExp(`^(?:switch|change|go|move)(?:\\s+(?:my\\s+)?mode)?\\s+to\\s+(?:the\\s+|my\\s+)?(${anyOf(modes)})(?:\\s+mode)?$`, 'iu').exec(clean)) ||
+      (m = new RegExp(`^(${anyOf(modes)})\\s+mode$`, 'iu').exec(clean))) {
+    const mode = namedMode(modes, m[1]);
+    return reply('switch_mode', 'mode:switch', `Switch to ${mode}`, { mode });
   }
-  if (/^(?:switch|change)\s+(?:my\s+)?mode$/i.test(clean)) return ask('switch_mode', 'mode:switch', 'Which mode: Work, Personal, Study or Projects?');
+  if (/^(?:switch|change)\s+(?:my\s+)?mode$/i.test(clean)) return ask('switch_mode', 'mode:switch', `Which mode: ${modes.join(', ')}?`);
 
   // Create page
   if ((m = /^(?:create|make|add|new|start|write)\s+(?:an?\s+|the\s+)?(?:new\s+)?(?:page|note|document|doc)\b\s*(.*)$/i.exec(clean))) {
     const literal = quoted(m[1]);
-    const { rest, mode } = takeMode(literal ? ` ${m[1].replace(/["“'‘].*["”'’]/, '')}` : ` ${m[1]}`);
+    const { rest, mode } = takeMode(literal ? ` ${m[1].replace(/["“'‘].*["”'’]/, '')}` : ` ${m[1]}`, modes);
     const title = literal ?? tidyTitle(rest.trim());
     const target = mode ?? activeMode;
     if (!title) return ask('create_page', 'page:create', 'What should the page be called?', { mode: target });
@@ -143,9 +147,9 @@ export function interpretCommand(input, { activeMode, today, pages = [], deadlin
   if ((m = /^(?:create|add|new|set|make)\s+(?:an?\s+|the\s+)?(?:new\s+)?(?:deadline|milestone|due\s+date)\b\s*(.*)$/i.exec(clean))) {
     const literal = quoted(m[1]);
     const withoutTitle = literal ? m[1].replace(/["“'‘].*["”'’]/, ' ').replace(/\b(?:called|named|titled)\b/i, ' ').replace(/\s+/g, ' ').trim() : m[1];
-    const first = takeMode(` ${withoutTitle}`);
+    const first = takeMode(` ${withoutTitle}`, modes);
     const dated = takeDate(first.rest.trim(), today);
-    const second = first.mode ? { rest: dated.rest, mode: first.mode } : takeMode(` ${dated.rest}`);
+    const second = first.mode ? { rest: dated.rest, mode: first.mode } : takeMode(` ${dated.rest}`, modes);
     const title = literal ?? tidyTitle(second.rest.trim());
     const mode = second.mode ?? activeMode;
     if (!title) return ask('create_deadline', 'task:create-deadline', 'What is the deadline for?', { mode, ...(dated.date ? { due_date: dated.date } : {}) });
@@ -160,26 +164,14 @@ export function interpretCommand(input, { activeMode, today, pages = [], deadlin
     return reply('add_task', 'task:add-checklist-item', `Add task “${content}” to the open page`, { content: content.slice(0, 500) });
   }
 
-  // Open views. Checked before search, because "show my blueprints" is not a search.
+  // Open views. Checked before search, because "show my automations" is not a search.
   const view = (words) => new RegExp(`^(?:(?:show|open|view|see|go\\s+to|list|display)\\s+(?:me\\s+)?(?:my\\s+|the\\s+)?(?:page\\s+|workspace\\s+|available\\s+)?)?(?:${words})$`, 'i').test(clean);
-  if (view('blueprints?')) return reply('open_blueprints', 'blueprint:open-view', 'Open Blueprints');
   if (view('home|dashboard')) return reply('navigate_dashboard', 'nav:go-dashboard', 'Go to Home');
   if (view('automations?|recipes?')) return reply('navigate_automations', 'automation:open-view', 'Open Automations');
   if (view('settings|account')) return reply('navigate_settings', 'nav:open-settings', 'Open Settings');
   if (view('insights|analytics|stats|statistics|metrics')) return reply('view_analytics', 'workspace:view-analytics', 'Open Insights');
   if (view('history|revisions?|versions?|revision\\s+history|version\\s+history')) return reply('view_revisions', 'page:view-history', 'Open page history');
   if (view('backlinks|references|connections|linked\\s+references')) return reply('view_backlinks', 'page:view-backlinks', 'Show what links to this page');
-
-  // Apply blueprint
-  if ((m = /^(?:apply|use|load)\s+(?:the\s+|my\s+)?(?:workspace\s+)?blueprint\b\s*(.*)$/i.exec(clean)) || (m = /^(?:apply|use|load)\s+(?:the\s+|my\s+)?(.+?)\s+blueprint$/i.exec(clean))) {
-    const name = quoted(m[1]) ?? tidyTitle(m[1]);
-    if (!name) return ask('apply_blueprint', 'blueprint:open-view', 'Which blueprint should be applied?', {}, { requiresConfirmation: true });
-    const { match, several } = findByName(blueprints, name, (b) => b.name);
-    if (several) return decline('apply_blueprint', `Several blueprints match: ${listNames(several, (b) => b.name)}. Use the full name.`);
-    if (!match) return decline('apply_blueprint', `There is no blueprint called “${name}”.`);
-    return reply('apply_blueprint', `blueprint:apply-${match.id}`, `Apply “${match.name}”. This replaces your ${match.target_mode} dashboard and sidebar`,
-      { blueprint_id: match.id, blueprint_name: match.name }, { blueprintId: match.id, requiresConfirmation: true });
-  }
 
   // Run recipe
   if ((m = /^(?:run|execute|trigger|start)\s+(?:the\s+|my\s+)?(?:recipe|automation)\b\s*(.*)$/i.exec(clean)) || (m = /^(?:run|execute|trigger|start)\s+(?:the\s+|my\s+)?(.+?)(?:\s+(?:recipe|automation))?$/i.exec(clean))) {

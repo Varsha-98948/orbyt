@@ -1,23 +1,28 @@
 import { useMemo, useState } from 'react'
 import { api } from '../lib/api'
 import { navigate, pagePath } from '../lib/router'
-import { MODES, type PageGraph } from '../lib/types'
+import { styleOf } from '../lib/modes'
+import type { ModeInfo, PageGraph } from '../lib/types'
 import { EmptyState, ErrorNotice, Skeleton } from '../ui/Feedback'
 import { Link } from '../ui/Link'
 import { ModeTag } from '../ui/Mode'
 import { useLoad } from '../ui/useLoad'
-import { useStoredRenames } from '../state/workspace'
+import { useStoredRenames, useWorkspace } from '../state/workspace'
 
 const WIDTH = 1000
 const shortTitle = (t: string) => (t.length > 24 ? `${t.slice(0, 23)}…` : t)
 const nameWidth = (t: string) => shortTitle(t).length * 6.8
 
-/** Linked pages pull together, all pages push apart, and each mode has its own corner. */
-function layout({ nodes, links }: PageGraph) {
+/** Linked pages pull together, all pages push apart, and each mode has its own place around the middle. */
+function layout({ nodes, links }: PageGraph, modes: ModeInfo[]) {
   const height = Math.max(480, Math.min(1400, 260 + nodes.length * 14))
-  const corner = [[0.3, 0.3], [0.7, 0.3], [0.3, 0.7], [0.7, 0.7]]
+  const used = modes.filter((m) => nodes.some((n) => n.mode === m.name))
+  const place = new Map(used.map((m, i) => {
+    const a = ((i + 0.5) / used.length) * Math.PI * 2 - Math.PI / 2
+    return [m.name, used.length < 2 ? [0.5, 0.5] : [0.5 + 0.24 * Math.cos(a), 0.5 + 0.24 * Math.sin(a)]] as const
+  }))
   const points = nodes.map((n, i) => {
-    const [cx, cy] = corner[MODES.indexOf(n.mode)] ?? [0.5, 0.5]
+    const [cx, cy] = place.get(n.mode) ?? [0.5, 0.5]
     // The golden angle spreads neighbours without randomness, so the map looks the same every time.
     const a = i * 2.39996
     const r = 18 * Math.sqrt(i + 1)
@@ -77,8 +82,9 @@ function layout({ nodes, links }: PageGraph) {
 
 export function PageMap() {
   const { data, error, reload } = useLoad((signal) => api.pages.graph(signal), [useStoredRenames()])
+  const { modes } = useWorkspace()
   const [focus, setFocus] = useState<number | null>(null)
-  const map = useMemo(() => (data ? layout(data) : null), [data])
+  const map = useMemo(() => (data ? layout(data, modes) : null), [data, modes])
   if (error) return <ErrorNotice message={error} onRetry={reload} />
   if (!map || !data) return <Skeleton lines={8} />
   if (!data.nodes.length) return <EmptyState title="Nothing to map yet">Pages appear here as you create them, with lines between the ones that link to each other.</EmptyState>
@@ -87,7 +93,7 @@ export function PageMap() {
   return (
     <>
       <div className="map-legend">
-        {MODES.map((m) => <ModeTag key={m} mode={m} />)}
+        {modes.map((m) => <ModeTag key={m.name} mode={m.name} />)}
         <span className="muted">{data.links.length ? 'A line means one page links to the other.' : 'Type [[ on a page to link it to another. Links show up here as lines.'}</span>
       </div>
       <div className="map">
@@ -97,13 +103,13 @@ export function PageMap() {
           ))}
           {map.points.map((p, i) => (
             <a
-              key={p.id} href={pagePath(p.id)} aria-label={`${p.title}, ${p.mode}`} className={focus !== null && !near.has(i) ? 'is-far' : ''} style={{ color: `var(--${p.mode.toLowerCase()})` }}
+              key={p.id} href={pagePath(p.id)} aria-label={`${p.title}, ${p.mode}`} className={focus !== null && !near.has(i) ? 'is-far' : ''} data-tone={styleOf(modes, p.mode).tone}
               onMouseEnter={() => setFocus(i)} onFocus={() => setFocus(i)} onBlur={() => setFocus(null)}
               onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); navigate(pagePath(p.id)) }}
             >
               <title>{p.title}</title>
               <circle cx={p.x} cy={p.y} r="22" fill="transparent" />
-              <circle cx={p.x} cy={p.y} r={Math.min(14, 7 + Math.sqrt(p.blockCount))} fill="currentColor" />
+              <circle cx={p.x} cy={p.y} r={Math.min(12, 5 + Math.sqrt(p.blockCount))} fill="var(--p)" />
               <text x={p.x} y={p.y + 30} textAnchor="middle">{shortTitle(p.title)}</text>
             </a>
           ))}

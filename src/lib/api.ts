@@ -1,7 +1,7 @@
 import { request, type RequestOptions } from './http'
 import type {
-  Analytics, Backlink, Block, Blueprint, BlueprintConfig, BlueprintShare, Bootstrap, DashboardLayout, Deadline, InterfaceSettings, Interpretation, Mode, Page, PageGraph,
-  PageLink, Recipe, RecipeDraft, RecipeRun, Revision, SearchResult, SidebarSection, StepResult, Task, TrashedPage, Workspace,
+  Analytics, Backlink, Block, Bootstrap, DashboardLayout, Deadline, InterfaceSettings, Interpretation, LinkedPage, Mode, ModeInfo, Page, PageGraph,
+  PageLink, PagePerson, Recipe, RecipeDraft, RecipeRun, Revision, SearchResult, SharedPage, SidebarSection, StepResult, Task, TrashedPage, Workspace,
 } from './types'
 
 const get = <T>(path: string, options?: RequestOptions) => request<T>(`/api/workspace${path}`, options)
@@ -35,13 +35,34 @@ export const api = {
       send<{ page: Page }>('PATCH', `/pages/${id}`, changes, options),
     pin: (id: string, pinned: boolean) => send<{ page: Page }>('PATCH', `/pages/${id}/pin`, { pinned }),
     trash: (id: string) => send<{ deletedIds: string[] }>('DELETE', `/pages/${id}`),
-    blocks: (id: string) => get<{ blocks: Block[]; revision: number }>(`/pages/${id}/blocks`),
+    blocks: (id: string) => get<{ blocks: Block[]; revision: number; title: string }>(`/pages/${id}/blocks`),
+    /** Without blocks when nothing has changed since that version. */
+    changes: (id: string, since: number) => get<{ blocks?: Block[]; revision: number; title: string }>(`/pages/${id}/blocks?since=${since}`),
     saveBlocks: (id: string, body: { base_revision: number; blocks: Block[]; replace_conflict?: boolean }, options?: RequestOptions) =>
       send<{ blocks: Block[]; revision: number; preview: string; savedAt: string }>('PUT', `/pages/${id}/blocks`, body, options),
     addTask: (id: string, content: string) =>
       send<{ blocks: Block[]; revision: number }>('POST', `/pages/${id}/tasks`, { id: crypto.randomUUID(), content }),
     backlinks: (id: string, signal?: AbortSignal) => get<{ backlinks: Backlink[] }>(`/pages/${id}/backlinks`, { signal }),
     graph: (signal?: AbortSignal) => get<PageGraph>('/graph', { signal }),
+  },
+
+  modes: {
+    create: (mode: ModeInfo) => send<{ modes: ModeInfo[] }>('POST', '/modes', mode),
+    update: (name: Mode, changes: Partial<ModeInfo>) => send<{ modes: ModeInfo[]; settings: InterfaceSettings }>('PATCH', `/modes/${encodeURIComponent(name)}`, changes),
+    remove: (name: Mode) => send<{ modes: ModeInfo[]; settings: InterfaceSettings }>('DELETE', `/modes/${encodeURIComponent(name)}`),
+    order: (order: Mode[]) => send<{ modes: ModeInfo[] }>('PUT', '/modes', { order }),
+  },
+
+  sharing: {
+    withMe: () => get<{ shared: SharedPage[] }>('/shared'),
+    leave: (id: string) => send('DELETE', `/shared/${id}`),
+    get: (id: string, signal?: AbortSignal) => get<{ token: string | null; people: PagePerson[] }>(`/pages/${id}/share`, { signal }),
+    openLink: (id: string) => send<{ token: string }>('POST', `/pages/${id}/share/link`),
+    closeLink: (id: string) => send('DELETE', `/pages/${id}/share/link`),
+    invite: (id: string, email: string, role: PagePerson['role']) => send<{ people: PagePerson[] }>('POST', `/pages/${id}/share/people`, { email, role }),
+    remove: (id: string, personId: string) => send<{ people: PagePerson[] }>('DELETE', `/pages/${id}/share/people/${personId}`),
+    /** Works for anyone who has the link, signed in or not. */
+    linked: (token: string, signal?: AbortSignal) => request<{ page: LinkedPage }>(`/api/shared/${encodeURIComponent(token)}`, { signal, anonymous: true }),
   },
 
   trash: {
@@ -86,29 +107,8 @@ export const api = {
     runs: (signal?: AbortSignal) => get<{ runs: RecipeRun[] }>('/recipe-runs', { signal }),
   },
 
-  blueprints: {
-    list: () => get<{ blueprints: Blueprint[] }>('/blueprints'),
-    get: (id: string, signal?: AbortSignal) => get<{ blueprint: Blueprint; shares: BlueprintShare[] }>(`/blueprints/${id}`, { signal }),
-    create: (b: { name: string; description: string; target_mode: Mode; config?: unknown; content_page_ids?: string[] }) =>
-      send<{ blueprint: Blueprint }>('POST', '/blueprints', b),
-    update: (
-      id: string,
-      changes: { name?: string; description?: string; target_mode?: Mode; replace_setup?: boolean; content_page_ids?: string[]; base_version?: number }
-    ) => send<{ blueprint: Blueprint }>('PATCH', `/blueprints/${id}`, changes),
-    duplicate: (id: string) => send<{ blueprint: Blueprint }>('POST', `/blueprints/${id}/duplicate`),
-    remove: (id: string) => send('DELETE', `/blueprints/${id}`),
-    import: (file: unknown) => send<{ blueprint: Blueprint }>('POST', '/blueprints/import', file),
-    apply: (id: string, options: { apply_sidebar: boolean; apply_content: boolean }) =>
-      send<{ settings: InterfaceSettings; pages: Page[] }>('POST', `/blueprints/${id}/apply`, options),
-    applySetup: (setup: { target_mode: Mode; config: BlueprintConfig; apply_sidebar: boolean }) =>
-      send<{ settings: InterfaceSettings; pages: Page[] }>('POST', '/blueprints/apply', setup),
-    share: (id: string, email: string, permission: 'view' | 'edit') =>
-      send<{ share: BlueprintShare }>('POST', `/blueprints/${id}/shares`, { email, permission }),
-    unshare: (id: string, shareId: string) => send('DELETE', `/blueprints/${id}/shares/${shareId}`),
-  },
-
   search: (q: string, mode: Mode | 'all', signal?: AbortSignal) =>
-    get<{ results: SearchResult[] }>(`/search?q=${encodeURIComponent(q)}&mode=${mode}`, { signal }),
+    get<{ results: SearchResult[] }>(`/search?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(mode)}`, { signal }),
   analytics: (signal?: AbortSignal) => get<{ analytics: Analytics }>('/analytics', { signal }),
   interpret: (text: string, activeMode: Mode) => send<Interpretation>('POST', '/nlp/interpret', { text, activeMode }),
 }

@@ -1,5 +1,6 @@
 import { HttpError, badRequest, isUuid, notFound } from '../lib/http.js';
 import { blocks as validBlocks, icon, mode, text, url } from '../lib/validate.js';
+import { IS_SHARED, pageAccess } from '../services/sharing.js';
 import {
   PAGE_COLUMNS, createPage, createSnapshot, editBlocks, previewOf, purgePage, readBlocks, renamePage, restorePage, saveBlocks, trashPage,
 } from '../services/pages.js';
@@ -27,7 +28,7 @@ export function pageRoutes(router) {
     const filter = query.get('mode') ? mode(query.get('mode')) : null;
     return {
       pages: await db.query(
-        `SELECT ${PAGE_COLUMNS} FROM public.workspace_pages
+        `SELECT ${PAGE_COLUMNS}, ${IS_SHARED} FROM public.workspace_pages
          WHERE user_id = $1 AND deleted_at IS NULL AND ($2::text IS NULL OR mode = $2) ORDER BY created_at, id`,
         [user.id, filter]
       ),
@@ -82,7 +83,10 @@ export function pageRoutes(router) {
 
   router.add('PATCH', '/api/workspace/pages/:id', async ({ db, user, params, body }) => {
     const b = await body();
-    let page = await requirePage(db, user.id, params.id);
+    // Someone who may edit the page can name it, but where it is filed is up to its owner.
+    const access = await pageAccess(db, user, params.id, Object.keys(b).every((k) => k === 'title' || k === 'icon') ? 'edit' : 'owner');
+    const userId = access.ownerId;
+    let page = await requirePage(db, userId, params.id);
 
     if (b.parent_page_id !== undefined || b.icon !== undefined || b.mode !== undefined || b.pinned !== undefined) {
       const moving = b.parent_page_id !== undefined;
@@ -96,7 +100,7 @@ export function pageRoutes(router) {
              UNION SELECT p.id FROM public.workspace_pages p JOIN below b ON p.parent_page_id = b.id WHERE p.user_id = $2)
            SELECT EXISTS (SELECT 1 FROM public.workspace_pages WHERE id = $3 AND user_id = $2 AND deleted_at IS NULL) AS found,
                   EXISTS (SELECT 1 FROM below WHERE id = $3) AS cycle`,
-          [page.id, user.id, parentId]
+          [page.id, userId, parentId]
         );
         if (!check.found) throw badRequest('The parent page no longer exists.', 'invalid_parent');
         if (check.cycle) throw badRequest('A page cannot be moved inside one of its own sub-pages.', 'invalid_parent');
@@ -107,7 +111,7 @@ export function pageRoutes(router) {
            parent_page_id = CASE WHEN $6::boolean THEN $7::uuid ELSE parent_page_id END, updated_at = NOW()
          WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING ${PAGE_COLUMNS}`,
         [
-          page.id, user.id, b.icon === undefined ? null : icon(b.icon), b.mode === undefined ? null : mode(b.mode),
+          page.id, userId, b.icon === undefined ? null : icon(b.icon), b.mode === undefined ? null : mode(b.mode),
           typeof b.pinned === 'boolean' ? b.pinned : null, moving, parentId,
         ]
       );
@@ -115,9 +119,11 @@ export function pageRoutes(router) {
     }
     if (b.title !== undefined) {
       const title = typeof b.title === 'string' && !b.title.trim() ? 'Untitled' : text(b.title, 'Title');
-      if (title !== page.title) page = await renamePage(db, user.id, page.id, title);
+      if (title !== page.title) page = await renamePage(db, userId, page.id, title);
     }
-    return { page };
+    if (access.role === 'owner') return { page };
+    const { id, title, content, icon: emoji, updated_at } = page;
+    return { page: { id, title, content, icon: emoji, updated_at } };
   });
 
   // Moves the page to the trash. It can be restored for 30 days.
@@ -126,16 +132,19 @@ export function pageRoutes(router) {
     return { deletedId: params.id, deletedIds: ids };
   });
 
-  router.add('GET', '/api/workspace/pages/:id/blocks', async ({ db, user, params }) => {
-    const { blocks, revision } = await readBlocks(db, user.id, params.id);
-    return { blocks, revision };
+  router.add('GET', '/api/workspace/pages/:id/blocks', async ({ db, user, params, query }) => {
+    const { ownerId } = await pageAccess(db, user, params.id);
+    const { blocks, revision, title } = await readBlocks(db, ownerId, params.id);
+    // A page open on someone else's screen asks often, and usually nothing has changed.
+    return query.get('since') === String(revision) ? { revision, title } : { blocks, revision, title };
   });
 
   router.add('PUT', '/api/workspace/pages/:id/blocks', async ({ db, user, params, body }) => {
     const b = await body();
     const blocks = validBlocks(b.blocks);
+    const { ownerId } = await pageAccess(db, user, params.id, 'edit');
     const saved = await saveBlocks(db, {
-      userId: user.id, pageId: params.id, baseRevision: baseRevision(b.base_revision), blocks,
+      userId: ownerId, pageId: params.id, baseRevision: baseRevision(b.base_revision), blocks,
       ...(b.replace_conflict === true ? { backupSummary: 'Version replaced after a conflict' } : {}),
     });
     return { ...saved, preview: previewOf(blocks), savedAt: new Date().toISOString() };
@@ -170,12 +179,13 @@ export function pageRoutes(router) {
       return { status: 201, revision: await createSnapshot(db, user.id, params.id, { kind: 'manual', summary }) };
     }
     // Stores text that never became the current version, so choosing the other side of a conflict loses nothing.
-    const page = await requirePage(db, user.id, params.id);
+    const { ownerId } = await pageAccess(db, user, params.id, 'edit');
+    const page = await requirePage(db, ownerId, params.id);
     const [revision] = await db.query(
       `INSERT INTO public.workspace_page_revisions (page_id, user_id, title, blocks, summary, kind)
        VALUES ($1, $2, $3, $4::jsonb, $5, 'manual')
        RETURNING id, page_id, title, summary, kind, jsonb_array_length(blocks) AS block_count, created_at`,
-      [page.id, user.id, page.title, JSON.stringify(validBlocks(b.blocks)), summary]
+      [page.id, ownerId, page.title, JSON.stringify(validBlocks(b.blocks)), summary]
     );
     return { status: 201, revision };
   });

@@ -111,7 +111,7 @@ describe('rejected credentials', () => {
     const id = crypto.randomUUID();
     for (const [method, path] of [
       ['GET', '/bootstrap'], ['GET', '/export'], ['DELETE', ''], ['GET', '/pages'], ['PUT', `/pages/${id}/blocks`], ['GET', '/search?q=a'], ['GET', '/recipes'],
-      ['POST', `/recipes/${id}/run`], ['GET', '/blueprints'], ['POST', `/blueprints/${id}/apply`], ['GET', '/does-not-exist'],
+      ['POST', `/recipes/${id}/run`], ['GET', '/modes'], ['GET', '/shared'], ['POST', `/pages/${id}/share/link`], ['GET', '/does-not-exist'],
     ]) {
       expect((await h.call(undefined, method, `/api/workspace${path}`, method === 'GET' ? undefined : {})).status, `${method} ${path}`).toBe(401);
     }
@@ -131,8 +131,9 @@ describe('separation between users', () => {
     const revision = (await alice.api('POST', `/pages/${page.id}/revisions`, {})).body.revision;
     const deadline = (await alice.api('POST', '/deadlines', { title: 'secret-deadline', due_date: '2030-01-01' })).body.deadline;
     const recipe = (await alice.api('POST', '/recipes', { name: 'secret-recipe', actions: [{ action_id: 'page:create', params: { title: 'x' } }] })).body.recipe;
-    const blueprint = (await alice.api('POST', '/blueprints', { name: 'secret-blueprint', target_mode: 'Work' })).body.blueprint;
-    for (const x of [page, link, revision, deadline, recipe, blueprint]) expect(x?.id).toBeTruthy();
+    await alice.api('POST', `/pages/${page.id}/share/link`);
+    const [person] = (await alice.api('POST', `/pages/${page.id}/share/people`, { email: 'someone@example.com' })).body.people;
+    for (const x of [page, link, revision, deadline, recipe, person]) expect(x?.id).toBeTruthy();
 
     const attempts = [
       ['GET', `/pages/${page.id}/blocks`], ['PUT', `/pages/${page.id}/blocks`, { base_revision: 0, blocks: [] }], ['PATCH', `/pages/${page.id}`, { title: 'x' }],
@@ -142,8 +143,8 @@ describe('separation between users', () => {
       ['DELETE', `/links/${link.id}`], ['POST', `/pages/${page.id}/tasks`, { content: 'x' }], ['PATCH', `/tasks/${blocks[0].id}`, { checked: true }],
       ['PATCH', `/deadlines/${deadline.id}`, { title: 'x' }], ['DELETE', `/deadlines/${deadline.id}`], ['PATCH', `/recipes/${recipe.id}`, { name: 'x' }],
       ['DELETE', `/recipes/${recipe.id}`], ['POST', `/recipes/${recipe.id}/run`, {}], ['POST', `/recipes/${recipe.id}/duplicate`, {}], ['GET', `/recipes/${recipe.id}/runs`],
-      ['GET', `/blueprints/${blueprint.id}`], ['PATCH', `/blueprints/${blueprint.id}`, { name: 'x' }], ['DELETE', `/blueprints/${blueprint.id}`],
-      ['POST', `/blueprints/${blueprint.id}/apply`, {}], ['POST', `/blueprints/${blueprint.id}/shares`, { email: 'z@example.com' }], ['POST', `/blueprints/${blueprint.id}/duplicate`, {}],
+      ['GET', `/pages/${page.id}/share`], ['POST', `/pages/${page.id}/share/link`, {}], ['DELETE', `/pages/${page.id}/share/link`], ['DELETE', `/shared/${page.id}`],
+      ['POST', `/pages/${page.id}/share/people`, { email: 'z@example.com' }], ['DELETE', `/pages/${page.id}/share/people/${person.id}`],
       ['POST', `/trash/${page.id}/restore`], ['DELETE', `/trash/${page.id}`],
     ];
     for (const [method, path, body] of attempts) {
@@ -154,7 +155,7 @@ describe('separation between users', () => {
     expect((await bob.api('POST', '/pages', { title: 'x', parent_page_id: page.id })).status).toBe(400);
     expect((await bob.api('PATCH', `/pages/${bob.boot.pages[0].id}`, { parent_page_id: page.id })).status).toBe(400);
 
-    for (const path of ['/search?q=secret', '/bootstrap', '/tasks', '/graph', '/export', '/recipe-runs', '/trash', '/deadlines']) {
+    for (const path of ['/search?q=secret', '/bootstrap', '/tasks', '/graph', '/export', '/recipe-runs', '/trash', '/deadlines', '/shared']) {
       expect(JSON.stringify((await bob.api('GET', path)).body.results ?? (await bob.api('GET', path)).body), path).not.toContain('secret');
     }
     const after = (await alice.api('GET', `/pages/${page.id}/blocks`)).body;

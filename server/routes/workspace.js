@@ -2,19 +2,14 @@ import { badRequest, notFound } from '../lib/http.js';
 import { isTimeZone } from '../lib/dates.js';
 import { isPlainObject, mode, optionalText, text } from '../lib/validate.js';
 import {
-  DEFAULT_WIDGETS, INTERFACE_COLUMNS, SIDEBAR_SECTIONS, cleanDashboard, cleanSidebar, presentInterface, undoInterface, updateInterface,
+  DEFAULT_WIDGETS, INTERFACE_COLUMNS, SIDEBAR_SECTIONS, cleanDashboard, cleanSidebar, presentInterface, readInterface, undoInterface, updateInterface,
 } from '../services/interface.js';
+import { MODES_QUERY, requireModes } from '../services/modes.js';
+import { IS_SHARED, SHARED_WITH_ME } from '../services/sharing.js';
 import { PAGE_COLUMNS } from '../services/pages.js';
 import { WORKSPACE_COLUMNS, ensureWorkspace, getWorkspace } from '../services/workspace.js';
-import { listBlueprints } from '../services/blueprints.js';
 import { DEADLINE_COLUMNS, TASKS_QUERY } from './items.js';
 import { RECIPES_QUERY, rescheduleAll } from './recipes.js';
-
-async function readInterface(db, userId) {
-  const [row] = await db.query(`SELECT ${INTERFACE_COLUMNS} FROM public.workspace_interface_settings WHERE user_id = $1`, [userId]);
-  if (!row) throw notFound('Workspace');
-  return presentInterface(row);
-}
 
 export function workspaceRoutes(router) {
   // Everything the app needs to start, after making sure the workspace exists.
@@ -28,18 +23,17 @@ export function workspaceRoutes(router) {
     if (!workspace?.complete || !workspace.timezone) workspace = await ensureWorkspace(db, user, query.get('tz'));
     delete workspace.complete;
 
-    const [batch, blueprints] = await Promise.all([
-      db.transaction([
-        { text: `SELECT ${INTERFACE_COLUMNS} FROM public.workspace_interface_settings WHERE user_id = $1`, params: [user.id] },
-        { text: `SELECT ${PAGE_COLUMNS} FROM public.workspace_pages WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at, id`, params: [user.id] },
-        { text: TASKS_QUERY, params: [user.id] },
-        { text: `SELECT ${DEADLINE_COLUMNS} FROM public.workspace_deadlines WHERE user_id = $1 ORDER BY due_date, created_at`, params: [user.id] },
-        { text: RECIPES_QUERY, params: [user.id] },
-      ]),
-      listBlueprints(db, user),
+    const batch = await db.transaction([
+      { text: `SELECT ${INTERFACE_COLUMNS} FROM public.workspace_interface_settings WHERE user_id = $1`, params: [user.id] },
+      { text: `SELECT ${PAGE_COLUMNS}, ${IS_SHARED} FROM public.workspace_pages WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at, id`, params: [user.id] },
+      { text: TASKS_QUERY, params: [user.id] },
+      { text: `SELECT ${DEADLINE_COLUMNS} FROM public.workspace_deadlines WHERE user_id = $1 ORDER BY due_date, created_at`, params: [user.id] },
+      { text: RECIPES_QUERY, params: [user.id] },
+      { text: MODES_QUERY, params: [user.id] },
+      { text: SHARED_WITH_ME, params: [user.id] },
     ]);
-    const [[settings], pages, tasks, deadlines, recipes] = batch;
-    return { user, workspace, created, settings: presentInterface(settings), pages, tasks, deadlines, recipes, blueprints };
+    const [[settings], pages, tasks, deadlines, recipes, modes, shared] = batch;
+    return { user, workspace, created, settings: presentInterface(settings), modes, pages, tasks, deadlines, recipes, shared };
   });
 
   router.add('GET', '/api/workspace', async ({ db, user, query }) => ({ workspace: await ensureWorkspace(db, user, query.get('tz')), user }));
@@ -70,6 +64,7 @@ export function workspaceRoutes(router) {
     if (confirm !== ws.name) throw badRequest('Type the workspace name exactly to confirm.', 'confirmation_mismatch');
     await db.transaction([
       { text: 'DELETE FROM public.workspace_blueprint_shares WHERE shared_with_user_id = $1', params: [user.id] },
+      { text: 'DELETE FROM public.workspace_page_members m USING neon_auth."user" me WHERE me.id = $1 AND me."emailVerified" AND m.email = lower(me.email)', params: [user.id] },
       { text: 'DELETE FROM public.workspaces WHERE user_id = $1', params: [user.id] },
     ]);
     return {};
@@ -77,8 +72,9 @@ export function workspaceRoutes(router) {
 
   // A copy of all the caller's content in a readable format.
   router.add('GET', '/api/workspace/export', async ({ db, user }) => {
-    const [workspace, pages, deadlines, recipes, blueprints] = await db.transaction([
+    const [workspace, modes, pages, deadlines, recipes, blueprints] = await db.transaction([
       { text: 'SELECT name, description, timezone, created_at FROM public.workspaces WHERE user_id = $1', params: [user.id] },
+      { text: MODES_QUERY, params: [user.id] },
       {
         text: `SELECT p.id, p.title, p.icon, p.mode, p.parent_page_id, p.pinned, p.created_at, p.updated_at, p.deleted_at,
           COALESCE((SELECT jsonb_agg(jsonb_build_object('type', b.type, 'content', b.content, 'properties', b.properties) ORDER BY b.position)
@@ -90,9 +86,10 @@ export function workspaceRoutes(router) {
       },
       { text: `SELECT title, to_char(due_date, 'YYYY-MM-DD') AS due_date, mode, status FROM public.workspace_deadlines WHERE user_id = $1 ORDER BY due_date`, params: [user.id] },
       { text: 'SELECT name, description, mode, enabled, trigger_type, trigger_config, conditions, actions, failure_policy FROM public.workspace_recipes WHERE user_id = $1', params: [user.id] },
+      // No longer part of the app, but still the user's own data.
       { text: 'SELECT name, description, target_mode, config, content_bundle FROM public.workspace_blueprints WHERE user_id = $1', params: [user.id] },
     ]);
-    return { format: 'orbyt-export', exported_at: new Date().toISOString(), workspace: workspace[0], pages, deadlines, recipes, blueprints };
+    return { format: 'orbyt-export', exported_at: new Date().toISOString(), workspace: workspace[0], modes, pages, deadlines, recipes, blueprints };
   });
 
   router.add('PATCH', '/api/workspace/mode', async ({ db, user, body }) => {
@@ -113,6 +110,7 @@ export function workspaceRoutes(router) {
     if (b.dashboard_layout !== undefined) {
       if (!isPlainObject(b.dashboard_layout) || !Array.isArray(b.dashboard_layout.widgets)) throw badRequest('The dashboard layout is not valid.');
       change.dashboard = { mode: mode(b.mode), layout: cleanDashboard(b.dashboard_layout) };
+      await requireModes(db, user.id, [change.dashboard.mode]);
     }
     return { settings: await updateInterface(db, user.id, change), savedAt: new Date().toISOString() };
   });
@@ -123,6 +121,7 @@ export function workspaceRoutes(router) {
     const change = b.target === 'sidebar'
       ? { sidebar: { sections: SIDEBAR_SECTIONS } }
       : { dashboard: { mode: mode(b.mode), layout: { widgets: DEFAULT_WIDGETS } } };
+    if (change.dashboard) await requireModes(db, user.id, [change.dashboard.mode]);
     return { settings: await updateInterface(db, user.id, { ...change, keepPrevious: true }) };
   });
 

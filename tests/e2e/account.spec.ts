@@ -8,7 +8,7 @@ plain('a visitor without a session sees the sign-in screen and gets nothing from
 })
 
 test('sign up, reload, sign out and sign in again', async ({ page, email }) => {
-  await page.getByRole('button', { name: 'Got it' }).click()
+  await page.getByRole('button', { name: 'I’m ready' }).click()
   await expect(page.getByRole('heading', { name: 'Welcome to Orbyt' })).toBeHidden()
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Tasks' })).toBeVisible()
@@ -127,7 +127,7 @@ test('deleting the workspace data needs its name and leaves an empty workspace',
   await page.getByRole('dialog').getByRole('textbox').fill('something else')
   await expect(button).toBeDisabled()
   await page.getByRole('dialog').getByRole('textbox').fill(name)
-  await button.click()
+  await button.click({ delay: 1100 })
   await expect(page.getByText('Your workspace is empty').first()).toBeVisible()
   await page.goto('/pages')
   await expect(page.getByRole('main').getByRole('link', { name: /Soon gone/ })).toHaveCount(0)

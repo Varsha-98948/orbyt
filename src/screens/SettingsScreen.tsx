@@ -1,16 +1,21 @@
-import { useMemo, useState } from 'react'
+import { ArrowDown, ArrowUp, GripVertical, Pencil, Plus } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { authClient, authErrorMessage, getAccessToken } from '../lib/auth'
 import { toDateString } from '../lib/dates'
 import { downloadJson } from '../lib/download'
 import { errorMessage } from '../lib/http'
 import { documents } from '../editor/pageDocument'
-import { confirm, toast, toastError, useStore } from '../state/feedback'
+import { confirm, toast, toastError } from '../state/feedback'
 import { signOut } from '../state/session'
-import { openDialog, setTheme, themeStore, type Theme } from '../state/ui'
+import { MAX_MODES } from '../lib/modes'
+import { openDialog } from '../state/ui'
 import { actions, loadWorkspace, refresh, useWorkspace } from '../state/workspace'
-import { Button } from '../ui/Button'
-import { Field, Segments } from '../ui/Field'
+import { Button, IconButton } from '../ui/Button'
+import { Field } from '../ui/Field'
+import { LookPicker } from '../ui/LookPicker'
+import { Sign } from '../ui/Mode'
+import { moved, useDragLift } from '../ui/motion'
 import { useAction } from '../ui/useAction'
 import './settings.css'
 
@@ -40,9 +45,11 @@ export default function SettingsScreen() {
   return (
     <div className="screen settings">
       <header className="screen-head"><h1>Settings</h1></header>
+      <Section title="Theme" about="Kept on this device."><LookPicker /></Section>
+      <Modes />
+      <Preferences />
       <Account />
       <Password />
-      <Preferences />
       <Data />
     </div>
   )
@@ -87,15 +94,15 @@ function VerifyEmail() {
   })
   const verify = () => run(async () => {
     await auth(authClient.emailOtp.verifyEmail({ email: user.email, otp: code.trim() }))
-    // The token carries the confirmation, so fetch a new one before asking for shared blueprints.
+    // The token carries the confirmation, so fetch a new one before asking for shared pages.
     await getAccessToken(true).catch(() => null)
     actions.setUser({ ...user, emailVerified: true })
-    await refresh('blueprints')
+    await refresh('shared')
     toast('Email confirmed')
   })
   return (
     <div className="verify">
-      <p>Confirm your address so people can share blueprints with you, and so you can get back in if you forget your password.</p>
+      <p>Confirm your address so friends can share pages with you, and so you can get back in if you forget your password.</p>
       {sent ? (
         <form className="inline-form" onSubmit={(e) => { e.preventDefault(); void verify() }}>
           <Field label="Code from the email" hint="It works for five minutes."><input required value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={10} autoFocus /></Field>
@@ -141,9 +148,31 @@ function Password() {
   )
 }
 
+function Modes() {
+  const { modes } = useWorkspace()
+  const list = useRef<HTMLUListElement>(null)
+  const move = (from: number, to: number) => void actions.orderModes(moved(modes, from, to))
+  const lift = useDragLift(list, move)
+  return (
+    <Section title="Modes" about="One for each part of your life. Each keeps its own pages, tasks and home screen.">
+      <ul className="sort-list mode-list" ref={list}>
+        {modes.map((m, i) => (
+          <li key={m.name} data-key={m.name}>
+            <span className="grip" aria-hidden title="Drag to move" onPointerDown={lift}><GripVertical /></span>
+            <Sign tone={m.tone} symbol={m.symbol} /><strong className="truncate">{m.name}</strong>
+            <IconButton size="small" label={`Edit ${m.name}`} icon={<Pencil />} onClick={() => openDialog({ type: 'mode', mode: m.name })} />
+            <IconButton size="small" label={`Move ${m.name} up`} icon={<ArrowUp />} disabled={i === 0} onClick={() => move(i, i - 1)} />
+            <IconButton size="small" label={`Move ${m.name} down`} icon={<ArrowDown />} disabled={i === modes.length - 1} onClick={() => move(i, i + 1)} />
+          </li>
+        ))}
+      </ul>
+      <div><Button icon={<Plus aria-hidden />} disabled={modes.length >= MAX_MODES} onClick={() => openDialog({ type: 'mode' })}>New mode</Button></div>
+    </Section>
+  )
+}
+
 function Preferences() {
   const { workspace, settings } = useWorkspace()
-  const theme = useStore(themeStore)
   const [name, setName] = useState(workspace.name)
   const { busy, error, run } = useForm()
   const zones = useMemo(() => {
@@ -173,11 +202,10 @@ function Preferences() {
         <select value={workspace.timezone ?? 'UTC'} onChange={(e) => saveZone(e.target.value)}>{zones.map((z) => <option key={z} value={z}>{z.replaceAll('_', ' ')}</option>)}</select>
       </Field>
       <Problem message={error} />
-      <Segments<Theme> label="Theme" hideLabel={false} value={theme} onChange={setTheme} options={[{ value: 'system', label: 'Match device' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} />
       <div className="row">
         <Button onClick={() => openDialog({ type: 'sidebar' })}>Customise sidebar</Button>
         <Button onClick={() => void resetHome()}>Reset {settings.active_mode} home</Button>
-        {settings.can_undo && <Button variant="ghost" onClick={() => void actions.undoInterface()}>Undo last reset or blueprint</Button>}
+        {settings.can_undo && <Button variant="ghost" onClick={() => void actions.undoInterface()}>Undo last reset</Button>}
       </div>
     </Section>
   )
@@ -200,7 +228,7 @@ function Data() {
   const remove = async () => {
     const yes = await confirm({
       title: 'Delete everything in this workspace?', danger: true, action: 'Delete everything', typeToConfirm: workspace.name,
-      body: 'All pages, history, tasks, deadlines, recipes and blueprints will be removed for good. Your sign-in account stays, with an empty workspace.',
+      body: 'All pages, history, tasks, deadlines, recipes and modes will be removed for good. Your sign-in account stays, with an empty workspace.',
     })
     if (!yes) return
     setBusy('delete')

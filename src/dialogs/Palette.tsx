@@ -1,7 +1,7 @@
 import { CalendarClock, ExternalLink, LoaderCircle, Search, Sparkle, SquareCheck } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../lib/api'
-import { COMMANDS, shortcutLabel, type Command } from '../lib/commands'
+import { commands as allCommands, shortcutLabel, type Command } from '../lib/commands'
 import { formatDue } from '../lib/dates'
 import { errorMessage } from '../lib/http'
 import { navigate, pagePath } from '../lib/router'
@@ -34,7 +34,7 @@ function Marked({ text, query }: { text: string; query: string }) {
 }
 
 export default function Palette({ onClose, initialQuery = '' }: { onClose: () => void; initialQuery?: string }) {
-  const { pages, settings, deadlines } = useWorkspace()
+  const { pages, shared, settings, deadlines } = useWorkspace()
   const [query, setQuery] = useState(initialQuery)
   const [scope, setScope] = useState<'all' | 'mode'>('all')
   const [active, setActive] = useState(0)
@@ -74,7 +74,7 @@ export default function Palette({ onClose, initialQuery = '' }: { onClose: () =>
       if (page) void actions.setMode(page.mode)
       navigate(pagePath(id))
     })
-    const available = COMMANDS.filter((c) => c.available?.() !== false)
+    const available = allCommands().filter((c) => c.available?.() !== false)
     if (!q) {
       const recent = [...pages].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).filter((p) => scope === 'all' || p.mode === settings.active_mode).slice(0, 5)
       return [
@@ -93,6 +93,7 @@ export default function Palette({ onClose, initialQuery = '' }: { onClose: () =>
     const commands = available.map((c) => ({ c, r: rank(c, lower) })).filter((x) => x.r !== null).sort((a, b) => a.r! - b.r!).slice(0, 6).map(({ c }) => command(c))
     return [
       { title: 'Pages', options: titles.map((p) => ({ id: p.id, label: <Marked text={p.title} query={q} />, icon: <span aria-hidden>{p.icon}</span>, note: p.mode, run: () => openPage(p.id) })) },
+      { title: 'Shared with me', options: shared.filter((p) => scope === 'all' && p.title.toLowerCase().includes(lower)).slice(0, 5).map((p) => ({ id: p.id, label: <Marked text={p.title} query={q} />, icon: <span aria-hidden>{p.icon}</span>, note: p.owner_name, run: () => go(() => navigate(pagePath(p.id))) })) },
       { title: 'In your pages', options: of('content').map((r) => ({ id: r.id, label: <Marked text={r.snippet ?? ''} query={q} />, note: r.title, icon: <span aria-hidden>{r.icon}</span>, run: () => openPage(r.pageId!) })) },
       { title: 'Tasks', options: of('task').map((r) => ({ id: r.id, label: <Marked text={r.title} query={q} />, note: `${r.checked ? 'Done · ' : ''}${r.subtitle}`, icon: <SquareCheck aria-hidden />, run: () => openPage(r.pageId!) })) },
       {
@@ -106,7 +107,7 @@ export default function Palette({ onClose, initialQuery = '' }: { onClose: () =>
       { title: 'Actions', options: commands },
       { title: '', options: [{ id: 'ask', label: `Ask Orbyt: “${q}”`, icon: <Sparkle aria-hidden />, run: () => openDialog({ type: 'assistant', prompt: q }) }] },
     ].filter((g) => g.options.length)
-  }, [q, pages, deadlines, scope, settings.active_mode, search, key]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q, pages, shared, deadlines, scope, settings.active_mode, search, key]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const options = groups.flatMap((g) => g.options)
   const at = Math.min(active, options.length - 1)
@@ -136,7 +137,7 @@ export default function Palette({ onClose, initialQuery = '' }: { onClose: () =>
 
   let index = -1
   return (
-    <Dialog hideHeader lightDismiss title="Search and commands" onClose={onClose} onSubmit={submit} className="palette">
+    <Dialog growFrom=".search-button, .topbar [aria-label='Search']" hideHeader lightDismiss title="Search and commands" onClose={onClose} onSubmit={submit} className="palette">
       <div className="palette-field">
         {searching ? <LoaderCircle className="spin" aria-hidden /> : <Search aria-hidden />}
         <input

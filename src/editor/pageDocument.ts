@@ -55,6 +55,7 @@ export class PageDocument {
   private inFlight: Promise<void> | null = null
   private loading: Promise<void> | null = null
   onSaved?: (pageId: string, preview: string) => void
+  onTitle?: (pageId: string, title: string) => void
 
   constructor(pageId: string, userId: string) {
     this.pageId = pageId
@@ -96,6 +97,7 @@ export class PageDocument {
       return
     }
     if (this.hasUnsaved || this.inFlight) return
+    this.onTitle?.(this.pageId, loaded.title)
     this.accept(loaded)
     const draft = this.readDraft()
     if (!draft) return
@@ -248,9 +250,39 @@ export class PageDocument {
     this.accept(next)
   }
 
+  /** Adds to the end, for something that is not the editor. Saves at once, because this tab may be in the background. */
+  append(added: Block[]) {
+    if (this.state.status !== 'ready' || !added.length) return
+    const { blocks } = this.state
+    const last = blocks[blocks.length - 1]
+    const kept = last?.type === 'paragraph' && !last.content.trim() ? blocks.slice(0, -1) : blocks
+    this.edit([...kept, ...added])
+    // The editor’s own undo would not know about these.
+    this.set({ epoch: this.state.epoch + 1 })
+    void this.flush()
+  }
+  /** Takes back what was added, as far as it is still there. */
+  withdraw(ids: string[]) {
+    const gone = new Set(ids)
+    this.edit(withContent(this.state.blocks.filter((b) => !gone.has(b.id))))
+    this.set({ epoch: this.state.epoch + 1 })
+    void this.flush()
+  }
+
   /** Picks up changes made elsewhere in the app. Unsaved typing is left alone and merges on its next save. */
   refresh() {
     if (this.state.status === 'ready' && !this.hasUnsaved) void this.load()
+  }
+
+  /** Asks whether someone else has changed the page. Unsaved typing is merged when it is saved. */
+  async sync() {
+    if (this.state.status !== 'ready' || this.hasUnsaved || this.inFlight || this.loading) return
+    const since = this.revision
+    const edits = this.editCount
+    const now = await api.pages.changes(this.pageId, since).catch(() => null)
+    if (!now || this.revision !== since || this.editCount !== edits || this.inFlight) return
+    this.onTitle?.(this.pageId, now.title)
+    if (now.blocks) this.accept({ blocks: now.blocks, revision: now.revision })
   }
 
   dispose() {
@@ -291,6 +323,7 @@ class DocumentRegistry {
   private documents = new Map<string, PageDocument>()
   private userId = ''
   onSaved?: (pageId: string, preview: string) => void
+  onTitle?: (pageId: string, title: string) => void
 
   setUser(userId: string) {
     if (userId === this.userId) return
@@ -303,6 +336,7 @@ class DocumentRegistry {
     if (!doc) {
       doc = new PageDocument(pageId, this.userId)
       doc.onSaved = (id, preview) => this.onSaved?.(id, preview)
+      doc.onTitle = (id, title) => this.onTitle?.(id, title)
       this.documents.set(pageId, doc)
       void doc.load()
     }

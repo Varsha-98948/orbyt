@@ -1,12 +1,15 @@
 import {
-  Bell, CalendarPlus, ChartNoAxesColumn, ExternalLink, FilePlus2, FileText, History, House, LayoutTemplate, Link2, ListPlus, Mic, PanelLeft, Settings, SlidersHorizontal,
-  Sparkle, Trash2, Waypoints, Workflow, type LucideIcon,
+  Bell, CalendarPlus, ChartNoAxesColumn, ExternalLink, FilePlus2, FileText, History, House, Link2, ListPlus, MessagesSquare, Mic, Orbit, Palette, PanelLeft, Pencil, Settings, SlidersHorizontal,
+  Sparkle, Trash2, UserRoundPlus, Waypoints, Workflow, type LucideIcon,
 } from 'lucide-react'
 import { customizingStore, openDialog, panelStore } from '../state/ui'
-import { actions, workspaceStore } from '../state/workspace'
+import { workspaceStore } from '../state/workspace'
+import { openPad } from '../study/pad'
+import { switchMode } from '../ui/reveal'
 import { currentRoute, navigate } from './router'
 import { TOOLS, openTool } from './tools'
-import { MODES, type Mode } from './types'
+import { MAX_MODES } from './modes'
+import type { Mode } from './types'
 
 /** Everything a person can do from anywhere. The palette, the shortcuts and the menus all use this list. */
 export interface Command {
@@ -27,13 +30,17 @@ const openPageId = () => {
   return route.name === 'page' && workspaceStore.get().pages.some((p) => p.id === route.id) ? route.id : null
 }
 const onPage = () => openPageId() !== null
+/** An open page that can be written to, including one from someone else. */
+const writablePageId = () => {
+  const route = currentRoute()
+  return openPageId() ?? (route.name === 'page' && workspaceStore.get().shared.some((p) => p.id === route.id && p.role === 'edit') ? route.id : null)
+}
 
-export const COMMANDS: Command[] = [
+const COMMANDS: Command[] = [
   { id: 'page:create', label: 'New page', group: 'Create', icon: FilePlus2, keywords: 'note document write', key: { alt: 'N' }, run: () => openDialog({ type: 'new-page' }) },
   { id: 'task:add-checklist-item', label: 'New task', group: 'Create', icon: ListPlus, keywords: 'todo checklist item', key: { alt: 'T' }, run: () => openDialog({ type: 'new-task', pageId: openPageId() ?? undefined }) },
   { id: 'task:create-deadline', label: 'New deadline', group: 'Create', icon: CalendarPlus, keywords: 'due date milestone', key: { alt: 'D' }, run: () => openDialog({ type: 'deadline' }) },
   { id: 'automation:create-recipe', label: 'New recipe', group: 'Create', icon: Workflow, keywords: 'automation workflow routine schedule', run: () => { navigate('/automations'); openDialog({ type: 'recipe' }) } },
-  { id: 'blueprint:create', label: 'Save this setup as a blueprint', group: 'Create', icon: LayoutTemplate, keywords: 'template capture layout', run: () => { navigate('/blueprints/saved'); openDialog({ type: 'blueprint' }) } },
 
   { id: 'nav:go-dashboard', label: 'Home', group: 'Go to', icon: House, keywords: 'dashboard overview', key: { alt: 'H' }, run: () => navigate('/') },
   { id: 'nav:pages', label: 'Pages', group: 'Go to', icon: FileText, keywords: 'documents notes list', run: () => navigate('/pages') },
@@ -41,18 +48,18 @@ export const COMMANDS: Command[] = [
   { id: 'nav:trash', label: 'Trash', group: 'Go to', icon: Trash2, keywords: 'deleted restore', run: () => navigate('/pages/trash') },
   { id: 'automation:open-view', label: 'Automations', group: 'Go to', icon: Workflow, keywords: 'recipes routines', key: { alt: 'A' }, run: () => navigate('/automations') },
   { id: 'automation:history', label: 'Automation history', group: 'Go to', icon: Bell, keywords: 'runs log', run: () => navigate('/automations/history') },
-  { id: 'blueprint:open-view', label: 'Blueprints', group: 'Go to', icon: LayoutTemplate, keywords: 'templates layouts', key: { alt: 'B' }, run: () => navigate('/blueprints') },
   { id: 'workspace:view-analytics', label: 'Insights', group: 'Go to', icon: ChartNoAxesColumn, keywords: 'analytics statistics', key: { ctrlShift: 'A' }, run: () => navigate('/insights') },
   { id: 'nav:open-settings', label: 'Settings', group: 'Go to', icon: Settings, keywords: 'account preferences password theme', run: () => navigate('/settings') },
 
-  ...MODES.map((mode, i): Command => ({
-    id: `mode:switch-${mode.toLowerCase()}`, label: `Switch to ${mode}`, group: 'Mode', mode, keywords: 'mode change', key: { alt: String(i + 1) },
-    available: () => workspaceStore.get().settings?.active_mode !== mode, run: () => void actions.setMode(mode),
-  })),
+  { id: 'mode:create', label: 'New mode', group: 'Mode', icon: Orbit, keywords: 'add space context college office', available: () => workspaceStore.get().modes.length < MAX_MODES, run: () => openDialog({ type: 'mode' }) },
+  { id: 'mode:edit', label: 'Edit this mode', group: 'Mode', icon: Pencil, keywords: 'rename colour symbol delete', run: () => openDialog({ type: 'mode', mode: workspaceStore.get().settings.active_mode }) },
 
+  { id: 'page:share', label: 'Share this page', group: 'This page', icon: UserRoundPlus, keywords: 'invite friend link publish', available: onPage, run: () => openDialog({ type: 'share', pageId: openPageId()! }) },
+  { id: 'page:study', label: 'Study with ChatGPT', group: 'This page', icon: MessagesSquare, keywords: 'split view ai notepad paste answer', key: { alt: 'G' }, available: () => writablePageId() !== null, run: () => void openPad(writablePageId()!) },
   { id: 'page:view-history', label: 'Page history', group: 'This page', icon: History, keywords: 'versions revisions restore', key: { ctrlShift: 'H' }, available: onPage, run: () => openDialog({ type: 'history', pageId: openPageId()! }) },
   { id: 'page:view-backlinks', label: 'What links here', group: 'This page', icon: Link2, keywords: 'backlinks references mentions', available: onPage, run: () => panelStore.set('references') },
 
+  { id: 'view:look', label: 'Change theme', group: 'Customise', icon: Palette, keywords: 'look appearance aurora deep contour phosphor press dark light colours', run: () => openDialog({ type: 'look' }) },
   { id: 'view:customize-dashboard', label: 'Customise home', group: 'Customise', icon: SlidersHorizontal, keywords: 'widgets dashboard layout', run: () => { navigate('/'); customizingStore.set(true) } },
   { id: 'view:customize-sidebar', label: 'Customise sidebar', group: 'Customise', icon: PanelLeft, keywords: 'navigation sections', run: () => openDialog({ type: 'sidebar' }) },
   { id: 'assistant:open', label: 'Ask Orbyt', group: 'Open', icon: Sparkle, keywords: 'command assistant type', key: { alt: 'L' }, run: () => openDialog({ type: 'assistant' }) },
@@ -60,8 +67,17 @@ export const COMMANDS: Command[] = [
   ...TOOLS.map((tool): Command => ({ id: tool.id, label: tool.label, group: 'Open', icon: ExternalLink, keywords: 'link website external', run: () => void openTool(tool.id) })),
 ]
 
+/** The list as it is now, with the user's own modes. The first nine have a digit. */
+export const commands = (): Command[] => [
+  ...COMMANDS,
+  ...workspaceStore.get().modes.map(({ name }, i): Command => ({
+    id: `mode:switch-${name.toLowerCase()}`, label: `Switch to ${name}`, group: 'Mode', mode: name, keywords: 'mode change', key: i < 9 ? { alt: String(i + 1) } : undefined,
+    available: () => workspaceStore.get().settings.active_mode !== name, run: () => switchMode(name),
+  })),
+]
+
 export const runCommand = (id: string) => {
-  const command = COMMANDS.find((c) => c.id === id)
+  const command = commands().find((c) => c.id === id)
   if (!command || command.available?.() === false) return false
   command.run()
   return true
@@ -90,7 +106,7 @@ export function installShortcuts(): () => void {
     // On a Mac, Option with a letter types a special character.
     const alt = e.altKey && !mod && !e.shiftKey && !(isMac && isEditable(e.target))
     const ctrlShift = mod && e.shiftKey && !e.altKey
-    const command = COMMANDS.find((c) => (alt && c.key?.alt === key) || (ctrlShift && c.key?.ctrlShift === key))
+    const command = commands().find((c) => (alt && c.key?.alt === key) || (ctrlShift && c.key?.ctrlShift === key))
     if (!command || command.available?.() === false) return
     e.preventDefault()
     command.run()

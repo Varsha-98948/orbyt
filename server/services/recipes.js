@@ -4,6 +4,7 @@ import { HttpError, badRequest, isUuid } from '../lib/http.js';
 import { WEEKDAYS, addDays, isDate, todayIn, weekdayOf } from '../lib/dates.js';
 import { nextOccurrence, parseSchedule } from '../lib/schedule.js';
 import { blocks as validBlocks, icon, isPlainObject, mode, oneOf, optionalText, text } from '../lib/validate.js';
+import { modeOrHome } from './modes.js';
 import { createPage, editBlocks } from './pages.js';
 
 export const EXTERNAL_TOOLS = ['tool:github', 'tool:neon-console', 'tool:google-calendar', 'tool:documentation'];
@@ -24,6 +25,15 @@ function stepId(runId, index) {
 
 const fillTokens = (value, today) =>
   value.replace(/\{\{\s*(date|weekday)\s*\}\}/gi, (_, name) => (name.toLowerCase() === 'date' ? today : WEEKDAYS[weekdayOf(today)]));
+
+/** Where a step puts what it makes. */
+const targetMode = async (c, p) => (p.mode && p.mode !== c.recipe.mode ? await modeOrHome(c.db, c.userId, p.mode) : c.recipe.mode);
+
+/** Every mode a recipe mentions. */
+export const modesIn = (recipe) => [
+  recipe.mode, ...recipe.actions.flatMap((a) => [a.params.mode, a.params.target_mode]),
+  ...recipe.conditions.filter((c) => c.field === 'mode').map((c) => c.value),
+];
 
 /** Turns "today", "+7d" and similar into a date in the user's time zone. */
 export function resolveDueDate(value, today) {
@@ -59,7 +69,7 @@ const ACTIONS = {
       }
       const page = await createPage(c.db, {
         userId: c.userId, id: c.stepId, title: fillTokens(p.title, c.today).slice(0, 200), icon: icon(p.icon),
-        mode: p.mode ?? c.recipe.mode, parentId,
+        mode: await targetMode(c, p), parentId,
         blocks: validBlocks(lines.map((content) => ({ type: 'paragraph', content }))),
       });
       return { message: `Created “${page.title}” in ${page.mode}`, pageId: page.id, title: page.title };
@@ -89,7 +99,7 @@ const ACTIONS = {
       const due = resolveDueDate(p.due_date, c.today);
       if (!due) throw new StepError('The due date is not valid.');
       const title = fillTokens(p.title, c.today).slice(0, 200);
-      const target = p.mode ?? c.recipe.mode;
+      const target = await targetMode(c, p);
       await c.db.query(
         `INSERT INTO public.workspace_deadlines (id, workspace_id, user_id, title, due_date, mode, status)
          VALUES ($1, $2, $3, $4, $5::date, $6, 'pending') ON CONFLICT (id) DO NOTHING`,
@@ -127,7 +137,12 @@ const ACTIONS = {
     label: 'Switch mode',
     check: (p) => ({ target_mode: mode(p.target_mode) }),
     async run(c, p) {
-      await c.db.query('UPDATE public.workspace_interface_settings SET active_mode = $2, updated_at = NOW() WHERE user_id = $1', [c.userId, p.target_mode]);
+      const rows = await c.db.query(
+        `UPDATE public.workspace_interface_settings SET active_mode = $2, updated_at = NOW()
+         WHERE user_id = $1 AND EXISTS (SELECT 1 FROM public.workspace_modes WHERE user_id = $1 AND name = $2) RETURNING 1`,
+        [c.userId, p.target_mode]
+      );
+      if (!rows.length) throw new StepError(`There is no mode called “${p.target_mode}” any more.`);
       return { message: `Switched to ${p.target_mode}`, activeMode: p.target_mode };
     },
   },

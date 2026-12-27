@@ -3,6 +3,7 @@ import { authClient, getAccessToken } from '../lib/auth'
 import { configureHttp } from '../lib/http'
 import { navigate } from '../lib/router'
 import { confirm, createStore, toastError } from './feedback'
+import { closePad } from '../study/pad'
 import { closeDialog } from './ui'
 import { clearWorkspace, loadWorkspace } from './workspace'
 
@@ -56,6 +57,7 @@ export async function signOut() {
 export function leaveWorkspace() {
   sessionStore.set({ status: 'signed-out', expired: false })
   closeDialog()
+  closePad()
   clearWorkspace()
   navigate('/')
 }

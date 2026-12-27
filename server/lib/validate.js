@@ -1,7 +1,8 @@
 import { badRequest, isUuid } from './http.js';
 import { isDate } from './dates.js';
 
-export const MODES = ['Work', 'Personal', 'Study', 'Projects'];
+/** Starts with a letter or digit, and holds nothing that needs escaping where names are stored inside JSON. */
+const MODE_NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} &'’._+-]{0,23}$/u;
 export const BLOCK_TYPES = ['paragraph', 'heading', 'bulleted_list', 'numbered_list', 'checklist', 'code'];
 export const LIMITS = { title: 200, blocks: 2000, blockContent: 100_000 };
 
@@ -22,13 +23,17 @@ export function optionalText(value, label, max) {
   return value.trim();
 }
 
+/** The name of a mode. Whether the user has it is for the database to say. */
+export const isModeName = (v) => typeof v === 'string' && v === v.trim() && MODE_NAME.test(v) && v.toLowerCase() !== 'all';
+
 export function mode(value, fallback) {
   if (value === undefined || value === null || value === '') {
     if (fallback !== undefined) return fallback;
     throw badRequest('Choose a mode.');
   }
-  if (!MODES.includes(value)) throw badRequest(`Mode must be one of: ${MODES.join(', ')}.`);
-  return value;
+  const name = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').normalize() : value;
+  if (!isModeName(name)) throw badRequest('A mode name has up to 24 letters, digits or spaces, and can’t be “All”.');
+  return name;
 }
 
 export function date(value, label = 'Date') {
