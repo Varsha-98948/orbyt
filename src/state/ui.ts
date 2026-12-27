@@ -20,6 +20,7 @@ export type OpenDialog =
   | { type: 'share-mode'; mode: string }
   | { type: 'look'; part?: 'theme' | 'colour' | 'type' | 'layout' | 'saved' }
   | { type: 'help' }
+  | { type: 'waiting' }
   | { type: 'share'; pageId: string }
   | { type: 'run-result'; name: string; result: RunOutcome }
 

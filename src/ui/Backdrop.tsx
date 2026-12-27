@@ -8,7 +8,8 @@ import { COMMON, SCENES } from './scenes'
 /**
  * What moves behind the frame. Each theme draws its own scene on the graphics card. It answers the
  * pointer and finished tasks, rests when nobody is doing anything, and is only ever decoration: without
- * WebGL, or with reduced motion, the frame is a plain or motionless one.
+ * WebGL, or with reduced motion, the frame is a plain or motionless one. It also holds still where there
+ * is no graphics card, because the processor would have to draw every picture.
  */
 
 const COLORS = { sky: '--f-bg', c1: '--c1', c2: '--c2', c3: '--c3', c4: '--c4', rim: '--rim' } as const
@@ -29,7 +30,9 @@ function readColor(probe: CanvasRenderingContext2D, el: HTMLElement, token: stri
 }
 
 function start(canvas: HTMLCanvasElement, scene: string, { small }: { small: boolean }) {
-  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'low-power' })
+  const wanted: WebGLContextAttributes = { alpha: false, antialias: false, depth: false, powerPreference: 'low-power' }
+  const quick = canvas.getContext('webgl2', { ...wanted, failIfMajorPerformanceCaveat: true })
+  const gl = quick ?? canvas.getContext('webgl2', wanted)
   const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
   if (!gl || !probe) return null
   const program = gl.createProgram()
@@ -61,7 +64,7 @@ function start(canvas: HTMLCanvasElement, scene: string, { small }: { small: boo
   let near = 0
   const target = { x: -999, y: -999, near: 0 }
   const pointer = { x: -999, y: -999 }
-  const calm = still() || styleStore.get().motion !== undefined
+  const calm = !quick || still() || styleStore.get().motion !== undefined
   const color = document.createElement('i')
   color.hidden = true
   canvas.parentElement!.append(color)

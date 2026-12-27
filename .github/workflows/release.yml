@@ -1,0 +1,118 @@
+# Builds the desktop app for a version tag and leaves it as a DRAFT release. Only a person publishes it.
+# Run by hand, it builds the installers for every system without making a release.
+name: Desktop release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  check:
+    name: Versions, types, lint, tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      systems: ${{ steps.systems.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Version numbers agree
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: node scripts/check-release.mjs $TAG
+      - name: Addresses are set
+        env:
+          SITE: ${{ vars.ORBYT_SITE_URL }}
+          AUTH: ${{ vars.VITE_NEON_AUTH_URL }}
+        run: |
+          case "$SITE" in https://?*) ;; *) echo "::error::Set the repository variable ORBYT_SITE_URL. See docs/DESKTOP.md."; exit 1;; esac
+          case "$AUTH" in https://?*) ;; *) echo "::error::Set the repository variable VITE_NEON_AUTH_URL. See docs/DESKTOP.md."; exit 1;; esac
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      # Before the tests: some of them start the real server, which serves this build.
+      - run: npm run build
+        env:
+          VITE_NEON_AUTH_URL: ${{ vars.VITE_NEON_AUTH_URL }}
+      - run: npm test
+      # Signing in doesn't work on macOS and Linux yet (docs/DESKTOP.md), so a release holds Windows files alone.
+      - id: systems
+        run: echo 'list=${{ github.ref_type == 'tag' && '["windows-latest"]' || '["windows-latest","macos-latest","ubuntu-22.04"]' }}' >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build on ${{ matrix.system }}
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(needs.check.outputs.systems) }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 45
+    env:
+      VITE_SITE_URL: ${{ vars.ORBYT_SITE_URL }}
+      VITE_NEON_AUTH_URL: ${{ vars.VITE_NEON_AUTH_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: System libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+      - run: npm run desktop:test
+      - name: Installers
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in Windows) B=nsis,msi;; macOS) B=dmg;; *) B=deb,appimage;; esac
+          npm run desktop:build -- --bundles $B
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir out
+          find src-tauri/target/release/bundle -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) -exec cp {} out/ \;
+          test -n "$(ls out)"
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbyt-${{ runner.os }}
+          path: out
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbyt-Windows
+          path: out
+      - name: Leave a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          NOTES="docs/releases/$TAG.md"
+          test -f "$NOTES" || { echo "::error::Write the release notes in $NOTES first."; exit 1; }
+          gh release create "$TAG" out/* --draft --verify-tag --title "Orbyt ${TAG#v}" --notes-file "$NOTES"
+          echo "The draft is waiting under Releases. Nobody can download it until you publish it." >> "$GITHUB_STEP_SUMMARY"

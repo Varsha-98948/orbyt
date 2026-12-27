@@ -73,6 +73,22 @@ Marks such as bold are stored as the characters that make them (`**bold**`), so 
 
 Blocks keep their IDs between saves, so tasks shown on the home screen stay linked.
 
+## Working without a connection
+
+The cloud is the only complete copy. A device keeps nothing but what it has not been able to send, in [the outbox](../src/offline/outbox.ts).
+
+- **With a connection** a change goes straight to the server, as before, with an id in `X-Operation-Id`. The server notes the id once the change is made (`workspace_operations`, kept for 90 days).
+- **Without one** the change is stored first and then shown: in IndexedDB in a browser, in SQLite in the desktop app. This covers new pages, page text, names, icons, moves and pins, tasks, deadlines and switching modes. Everything else says that it needs a connection.
+- **Afterwards** the changes are sent in order, one tab at a time. A second try carries `X-Operation-Again`, and the server answers without repeating what it has done. Passing faults are tried again after 2 to 60 seconds, only while something waits.
+- **Conflicts.** Each change carries what its fields held before. If one holds something else by now, the server answers 409 and the person chooses. Later changes to the same thing wait for that. Page text keeps its own rules (see above): merged when different blocks changed, asked about otherwise.
+- **Whose it is.** Entries are stored and read per person, and are sent only when the sign-in token is that person's. Signing out leaves them on the device for next time, after a warning.
+
+If Orbyt opens without a connection, it offers a place to write for whoever was last signed in. Their pages are not kept on the device. A browser still has to load the website first; the desktop app brings its files along.
+
+## Desktop app
+
+See [DESKTOP.md](DESKTOP.md). `vite build --mode desktop` makes the same interface with the website's address built in. The API answers its one origin, `https://tauri.localhost`, across origins: with tokens, never with cookies.
+
 ## Sharing a page
 
 - **With a person:** the owner gives an email address and a role, view or edit. It counts only for someone who signed in with that address and *confirmed* it. Orbyt sends no email; the owner passes on the address of the page. Someone who may edit can change the title, icon and text, but not move, share or delete the page. The mode, links and other pages of the owner are never sent to them.

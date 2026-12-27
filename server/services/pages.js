@@ -171,9 +171,11 @@ export async function createPage(db, { userId, id = randomUUID(), title, icon, m
        ON CONFLICT (id) DO NOTHING
        RETURNING ${PAGE_COLUMNS}
      ), added AS (
-       INSERT INTO public.workspace_page_blocks (page_id, user_id, type, content, properties, position)
-       SELECT page.id, $1, x.type, x.content, x.properties, x.position
-       FROM page CROSS JOIN jsonb_to_recordset($9::jsonb) AS x(type text, content text, properties jsonb, position int)
+       -- Ids chosen by the device are kept, so that tasks can be ticked before the page has arrived here.
+       INSERT INTO public.workspace_page_blocks (id, page_id, user_id, type, content, properties, position)
+       SELECT CASE WHEN x.id IS NULL OR EXISTS (SELECT 1 FROM public.workspace_page_blocks b WHERE b.id = x.id) THEN gen_random_uuid() ELSE x.id END,
+              page.id, $1, x.type, x.content, x.properties, x.position
+       FROM page CROSS JOIN jsonb_to_recordset($9::jsonb) AS x(id uuid, type text, content text, properties jsonb, position int)
      )
      SELECT * FROM page`,
     [userId, id, title, previewOf(content), icon, mode, parentId, pinned, JSON.stringify(content)]

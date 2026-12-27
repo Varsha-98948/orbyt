@@ -1,5 +1,6 @@
 import { HttpError, badRequest, describeError, isUuid, notFound } from '../lib/http.js';
 import { blocks as validBlocks, icon, mode, text, url } from '../lib/validate.js';
+import { refuseIfNewer } from '../lib/operations.js';
 import { IS_SHARED, modeAccess, pageAccess } from '../services/sharing.js';
 import { noteEdited, noteModeOpened, noteOpened } from '../services/notifications.js';
 import {
@@ -86,11 +87,12 @@ export function pageRoutes(router) {
   });
 
   router.add('PATCH', '/api/workspace/pages/:id', async ({ db, user, params, body }) => {
-    const b = await body();
+    const { base, ...b } = await body();
     // Someone who may edit the page can name it, but where it is filed is up to its owner.
     const access = await pageAccess(db, user, params.id, Object.keys(b).every((k) => k === 'title' || k === 'icon') ? 'edit' : 'owner');
     const userId = access.ownerId;
     let page = await requirePage(db, userId, params.id);
+    refuseIfNewer(base, b, page);
     let alsoMoved = [];
 
     if (b.parent_page_id !== undefined || b.icon !== undefined || b.mode !== undefined || b.pinned !== undefined) {

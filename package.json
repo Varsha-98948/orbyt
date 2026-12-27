@@ -1,7 +1,7 @@
 {
   "name": "orbyt",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "engines": {
     "node": "24.x",
@@ -10,13 +10,17 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:desktop": "tsc -b && vite build --mode desktop",
     "typecheck": "tsc -b",
     "lint": "oxlint",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "db:migrate": "node scripts/migrate.mjs",
     "preview": "vite preview",
-    "start": "node server/index.mjs"
+    "start": "node server/index.mjs",
+    "desktop:dev": "node scripts/desktop.mjs dev",
+    "desktop:build": "node scripts/desktop.mjs build",
+    "desktop:test": "cargo test --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {
     "@fontsource-variable/bodoni-moda": "^6.0.0",
@@ -31,6 +35,8 @@
     "@fontsource/shippori-mincho": "^6.0.0",
     "@neondatabase/auth": "^0.6.0-beta",
     "@neondatabase/serverless": "^1.2.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@vercel/functions": "^4.0.8",
     "jose": "^6.2.5",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
@@ -41,6 +47,7 @@
     "@electric-sql/pglite": "^0.6.4",
     "@neon/config": "^1.20.0",
     "@playwright/test": "^1.66.1",
+    "@tauri-apps/cli": "^2.13.1",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",

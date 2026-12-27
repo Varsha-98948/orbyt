@@ -47,9 +47,10 @@ export const AUTH_PATH = '/neondb/auth';
  * @param {number} [options.authPort] 0 picks a free port.
  * @param {string} [options.environment]
  * @param {string} [options.jwtExpiry]
+ * @param {boolean} [options.crossSite] Cookies that also work inside the desktop app, as Neon Auth's do.
  * @param {(message: string) => void} [options.onMail] Receives messages that Neon Auth would email.
  */
-export async function startLocalStack({ dataDir, authPort = 0, environment = 'local', jwtExpiry = '15m', onMail = () => {} } = {}) {
+export async function startLocalStack({ dataDir, authPort = 0, environment = 'local', jwtExpiry = '15m', crossSite = false, onMail = () => {} } = {}) {
   const pg = dataDir ? new PGlite(dataDir) : new PGlite();
   await pg.waitReady;
   await pg.exec('CREATE SCHEMA IF NOT EXISTS neon_auth;');
@@ -82,9 +83,9 @@ export async function startLocalStack({ dataDir, authPort = 0, environment = 'lo
     baseURL: origin,
     basePath: AUTH_PATH,
     secret: 'local-development-only-not-a-real-secret',
-    trustedOrigins: ['http://localhost:*', 'http://127.0.0.1:*'],
+    trustedOrigins: ['http://localhost:*', 'http://127.0.0.1:*', 'https://tauri.localhost'],
     database: { dialect: new PGliteDialect({ pglite: pg }), type: 'postgres' },
-    advanced: { database: { generateId: () => randomUUID() } },
+    advanced: { database: { generateId: () => randomUUID() }, ...(crossSite ? { defaultCookieAttributes: { sameSite: 'none', secure: true } } : {}) },
     rateLimit: { enabled: false },
     telemetry: { enabled: false },
     user: { modelName: table('user'), deleteUser: { enabled: true } },

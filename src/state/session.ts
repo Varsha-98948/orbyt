@@ -1,5 +1,7 @@
 import { documents } from '../editor/pageDocument'
 import { authClient, getAccessToken } from '../lib/auth'
+import { noteReachable } from '../offline/connection'
+import { hasWaiting, rememberAccount } from '../offline/outbox'
 import { configureHttp } from '../lib/http'
 import { navigate } from '../lib/router'
 import { confirm, createStore, toastError } from './feedback'
@@ -26,6 +28,7 @@ export async function checkSession() {
     if (await getAccessToken()) await enterWorkspace()
     else sessionStore.set({ status: 'signed-out', expired: false })
   } catch {
+    noteReachable(false)
     sessionStore.set({ status: 'unavailable', expired: false })
   }
 }
@@ -40,10 +43,10 @@ export async function enterWorkspace() {
 
 export async function signOut() {
   await documents.flushAll()
-  if (documents.hasUnsaved) {
+  if (documents.hasUnsaved || hasWaiting()) {
     const leave = await confirm({
-      title: 'Some text isn’t saved yet',
-      body: 'Orbyt couldn’t save your latest changes. They stay in this browser and are saved the next time you open the page here.',
+      title: 'Some changes aren’t in the cloud yet',
+      body: 'They stay on this device and are sent the next time you sign in here.',
       action: 'Sign out anyway',
     })
     if (!leave) return
@@ -55,6 +58,7 @@ export async function signOut() {
 
 /** Removes the user's data from memory. */
 export function leaveWorkspace() {
+  rememberAccount(null)
   sessionStore.set({ status: 'signed-out', expired: false })
   closeDialog()
   closePad()

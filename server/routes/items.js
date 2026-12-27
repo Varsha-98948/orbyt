@@ -1,5 +1,6 @@
-import { badRequest, notFound } from '../lib/http.js';
+import { badRequest, isUuid, notFound } from '../lib/http.js';
 import { date, mode, oneOf, text } from '../lib/validate.js';
+import { refuseIfNewer } from '../lib/operations.js';
 import { todayIn } from '../lib/dates.js';
 import { getWorkspace } from '../services/workspace.js';
 import { interpretCommand } from '../services/assistant.js';
@@ -14,6 +15,9 @@ export const TASKS_QUERY = `
   ORDER BY (COALESCE(b.properties->>'checked', 'false'))::boolean, b.updated_at DESC, b.position LIMIT ${TASK_LIMIT}`;
 
 export const DEADLINE_COLUMNS = `id, workspace_id, title, to_char(due_date, 'YYYY-MM-DD') AS due_date, mode, status, created_at, updated_at`;
+
+const findDeadline = async (db, userId, id) =>
+  (await db.query(`SELECT ${DEADLINE_COLUMNS} FROM public.workspace_deadlines WHERE id = $1 AND user_id = $2`, [id, userId]))[0];
 
 export function itemRoutes(router) {
   router.add('GET', '/api/workspace/tasks', async ({ db, user }) => ({ tasks: await db.query(TASKS_QUERY, [user.id]) }));
@@ -49,17 +53,22 @@ export function itemRoutes(router) {
 
   router.add('POST', '/api/workspace/deadlines', async ({ db, user, body }) => {
     const b = await body();
-    const [deadline] = await db.query(
-      `INSERT INTO public.workspace_deadlines (workspace_id, user_id, title, due_date, mode, status)
-       SELECT w.id, $1, $2, $3::date, $4, 'pending' FROM public.workspaces w WHERE w.user_id = $1 RETURNING ${DEADLINE_COLUMNS}`,
-      [user.id, text(b.title, 'Title'), date(b.due_date, 'Due date'), mode(b.mode, 'Personal')]
+    // The device chooses the id, so that sending the same deadline twice adds it once.
+    const id = isUuid(b.id) ? b.id : crypto.randomUUID();
+    const [added] = await db.query(
+      `INSERT INTO public.workspace_deadlines (id, workspace_id, user_id, title, due_date, mode, status)
+       SELECT $5, w.id, $1, $2, $3::date, $4, 'pending' FROM public.workspaces w WHERE w.user_id = $1
+       ON CONFLICT (id) DO NOTHING RETURNING ${DEADLINE_COLUMNS}`,
+      [user.id, text(b.title, 'Title'), date(b.due_date, 'Due date'), mode(b.mode, 'Personal'), id]
     );
+    const deadline = added ?? (await findDeadline(db, user.id, id));
     if (!deadline) throw notFound('Workspace');
     return { status: 201, deadline };
   });
 
   router.add('PATCH', '/api/workspace/deadlines/:id', async ({ db, user, params, body }) => {
-    const b = await body();
+    const { base, ...b } = await body();
+    if (base) refuseIfNewer(base, b, (await findDeadline(db, user.id, params.id)) ?? {});
     const [deadline] = await db.query(
       `UPDATE public.workspace_deadlines SET title = COALESCE($3, title), due_date = COALESCE($4::date, due_date),
          status = COALESCE($5, status), mode = COALESCE($6, mode), updated_at = NOW()
@@ -73,7 +82,11 @@ export function itemRoutes(router) {
     return { deadline };
   });
 
-  router.add('DELETE', '/api/workspace/deadlines/:id', async ({ db, user, params }) => {
+  router.add('DELETE', '/api/workspace/deadlines/:id', async ({ db, user, params, body }) => {
+    const { base } = await body();
+    const current = base && (await findDeadline(db, user.id, params.id));
+    // Deleting is a change to all of it. A value that nothing equals makes any difference count.
+    if (current) refuseIfNewer(base, Object.fromEntries(Object.keys(base).map((k) => [k, NaN])), current);
     const rows = await db.query('DELETE FROM public.workspace_deadlines WHERE id = $1 AND user_id = $2 RETURNING id', [params.id, user.id]);
     if (!rows.length) throw notFound('Deadline');
     return { deletedId: params.id };

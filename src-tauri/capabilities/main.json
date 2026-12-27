@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "All that the interface may ask of the computer: keep and read its own unsent changes. No files, no shell, no network.",
+  "windows": ["main"],
+  "permissions": ["allow-outbox-all", "allow-outbox-put", "allow-outbox-remove", "allow-account-get", "allow-account-set"]
+}

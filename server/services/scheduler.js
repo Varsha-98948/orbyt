@@ -1,5 +1,6 @@
 import { describeError } from '../lib/http.js';
 import { createSender } from '../lib/outbound.js';
+import { REMEMBER_DAYS } from '../lib/operations.js';
 import { isTimeZone } from '../lib/dates.js';
 import { executeRun, nextRunFor, recoverStaleRuns } from './recipes.js';
 import { purgeExpiredTrash } from './pages.js';
@@ -131,6 +132,7 @@ export function createScheduler({ db, logger, now = () => new Date(), send = cre
       lastCleanup = now().getTime();
       const removed = await purgeExpiredTrash(db);
       await db.query(`DELETE FROM public.workspace_recipe_runs WHERE trigger_type = 'webhook' AND finished_at < NOW() - INTERVAL '30 days' AND retry_at IS NULL`);
+      await db.query('DELETE FROM public.workspace_operations WHERE created_at < NOW() - make_interval(days => $1::int)', [REMEMBER_DAYS]);
       if (removed.length) logger.info('expired trash removed', { pages: removed.length });
     }
     return started;
