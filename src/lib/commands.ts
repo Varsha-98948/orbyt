@@ -1,8 +1,8 @@
 import {
-  Bell, CalendarPlus, ChartNoAxesColumn, ExternalLink, FilePlus2, FileText, History, House, Link2, ListPlus, MessagesSquare, Mic, Orbit, Palette, PanelLeft, Pencil, Settings, SlidersHorizontal,
-  Sparkle, Trash2, UserRoundPlus, Waypoints, Workflow, type LucideIcon,
+  Bell, CalendarPlus, ChartNoAxesColumn, CircleQuestionMark, Compass, ExternalLink, FilePlus2, FileText, History, House, Link2, ListPlus, MessagesSquare, Mic, Orbit, Palette, PanelLeft, Pencil, Plug, Settings, SlidersHorizontal,
+  Sparkle, Trash2, UserRoundPlus, UsersRound, Waypoints, Workflow, type LucideIcon,
 } from 'lucide-react'
-import { customizingStore, openDialog, panelStore } from '../state/ui'
+import { customizingStore, openDialog, panelStore, tourStore } from '../state/ui'
 import { workspaceStore } from '../state/workspace'
 import { openPad } from '../study/pad'
 import { switchMode } from '../ui/reveal'
@@ -44,24 +44,29 @@ const COMMANDS: Command[] = [
 
   { id: 'nav:go-dashboard', label: 'Home', group: 'Go to', icon: House, keywords: 'dashboard overview', key: { alt: 'H' }, run: () => navigate('/') },
   { id: 'nav:pages', label: 'Pages', group: 'Go to', icon: FileText, keywords: 'documents notes list', run: () => navigate('/pages') },
+  { id: 'nav:shared', label: 'Shared', group: 'Go to', icon: UsersRound, keywords: 'friends invited with me by me', key: { alt: 'S' }, run: () => navigate('/shared') },
   { id: 'nav:map', label: 'Page map', group: 'Go to', icon: Waypoints, keywords: 'graph connections links', run: () => navigate('/pages/map') },
   { id: 'nav:trash', label: 'Trash', group: 'Go to', icon: Trash2, keywords: 'deleted restore', run: () => navigate('/pages/trash') },
   { id: 'automation:open-view', label: 'Automations', group: 'Go to', icon: Workflow, keywords: 'recipes routines', key: { alt: 'A' }, run: () => navigate('/automations') },
   { id: 'automation:history', label: 'Automation history', group: 'Go to', icon: Bell, keywords: 'runs log', run: () => navigate('/automations/history') },
+  { id: 'automation:connections', label: 'Connected websites', group: 'Go to', icon: Plug, keywords: 'discord slack zapier make ifttt n8n webhook calendar integrations', run: () => navigate('/automations/connections') },
   { id: 'workspace:view-analytics', label: 'Insights', group: 'Go to', icon: ChartNoAxesColumn, keywords: 'analytics statistics', key: { ctrlShift: 'A' }, run: () => navigate('/insights') },
   { id: 'nav:open-settings', label: 'Settings', group: 'Go to', icon: Settings, keywords: 'account preferences password theme', run: () => navigate('/settings') },
 
   { id: 'mode:create', label: 'New mode', group: 'Mode', icon: Orbit, keywords: 'add space context college office', available: () => workspaceStore.get().modes.length < MAX_MODES, run: () => openDialog({ type: 'mode' }) },
+  { id: 'mode:share', label: 'Share this mode', group: 'Mode', icon: UsersRound, keywords: 'invite friend whole everything', run: () => openDialog({ type: 'share-mode', mode: workspaceStore.get().settings.active_mode }) },
   { id: 'mode:edit', label: 'Edit this mode', group: 'Mode', icon: Pencil, keywords: 'rename colour symbol delete', run: () => openDialog({ type: 'mode', mode: workspaceStore.get().settings.active_mode }) },
 
   { id: 'page:share', label: 'Share this page', group: 'This page', icon: UserRoundPlus, keywords: 'invite friend link publish', available: onPage, run: () => openDialog({ type: 'share', pageId: openPageId()! }) },
-  { id: 'page:study', label: 'Study with ChatGPT', group: 'This page', icon: MessagesSquare, keywords: 'split view ai notepad paste answer', key: { alt: 'G' }, available: () => writablePageId() !== null, run: () => void openPad(writablePageId()!) },
+  { id: 'page:study', label: 'Study with ChatGPT', group: 'This page', icon: MessagesSquare, keywords: 'split view ai floating notepad window on top paste answer', key: { alt: 'G' }, available: () => writablePageId() !== null, run: () => void openPad(writablePageId()!) },
   { id: 'page:view-history', label: 'Page history', group: 'This page', icon: History, keywords: 'versions revisions restore', key: { ctrlShift: 'H' }, available: onPage, run: () => openDialog({ type: 'history', pageId: openPageId()! }) },
   { id: 'page:view-backlinks', label: 'What links here', group: 'This page', icon: Link2, keywords: 'backlinks references mentions', available: onPage, run: () => panelStore.set('references') },
 
-  { id: 'view:look', label: 'Change theme', group: 'Customise', icon: Palette, keywords: 'look appearance aurora deep contour phosphor press dark light colours', run: () => openDialog({ type: 'look' }) },
+  { id: 'view:look', label: 'Change the look', group: 'Customise', icon: Palette, keywords: 'theme fonts corners size simple plain look appearance obsidian ink toon clay arcade sketchbook desktop neon dark light colours', run: () => openDialog({ type: 'look' }) },
   { id: 'view:customize-dashboard', label: 'Customise home', group: 'Customise', icon: SlidersHorizontal, keywords: 'widgets dashboard layout', run: () => { navigate('/'); customizingStore.set(true) } },
-  { id: 'view:customize-sidebar', label: 'Customise sidebar', group: 'Customise', icon: PanelLeft, keywords: 'navigation sections', run: () => openDialog({ type: 'sidebar' }) },
+  { id: 'view:customize-sidebar', label: 'Customise the bar', group: 'Customise', icon: PanelLeft, keywords: 'sidebar dock navigation sections', run: () => openDialog({ type: 'sidebar' }) },
+  { id: 'help:open', label: 'Help', group: 'Open', icon: CircleQuestionMark, keywords: 'how to guide support shortcuts keys learn', run: () => openDialog({ type: 'help' }) },
+  { id: 'help:tour', label: 'Take the tour', group: 'Open', icon: Compass, keywords: 'help guide learn introduction', run: () => tourStore.set(0) },
   { id: 'assistant:open', label: 'Ask Orbyt', group: 'Open', icon: Sparkle, keywords: 'command assistant type', key: { alt: 'L' }, run: () => openDialog({ type: 'assistant' }) },
   { id: 'assistant:voice', label: 'Ask Orbyt by voice', group: 'Open', icon: Mic, keywords: 'microphone speak listen', run: () => openDialog({ type: 'assistant', listen: true }) },
   ...TOOLS.map((tool): Command => ({ id: tool.id, label: tool.label, group: 'Open', icon: ExternalLink, keywords: 'link website external', run: () => void openTool(tool.id) })),
@@ -98,6 +103,11 @@ export function installShortcuts(): () => void {
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
       e.preventDefault()
       openDialog({ type: 'palette' })
+      return
+    }
+    if (e.key === '?' && !mod && !e.altKey && !isEditable(e.target)) {
+      e.preventDefault()
+      openDialog({ type: 'help' })
       return
     }
     // e.code, because Alt changes the character on some keyboards.

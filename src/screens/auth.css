@@ -1,5 +1,5 @@
 .auth { min-height: 100dvh; display: grid; grid-template-columns: minmax(26rem, 5fr) minmax(0, 7fr); background: var(--sky); }
-.auth-sheet { display: flex; flex-direction: column; padding: var(--s6) var(--s7); background: var(--bg); border-radius: 0 var(--radius-xl) 0 0; position: relative; z-index: 1; }
+.auth-sheet { display: flex; flex-direction: column; padding: var(--s6) var(--s7); background: var(--bg); position: relative; z-index: 1; }
 .auth-form { width: 100%; max-width: 25rem; margin: auto; padding: var(--s6) 0; animation: rise 600ms var(--rise); }
 .auth-form h1 { font-size: clamp(2.5rem, 4.4vw, 3.75rem); }
 .auth-form h1 + .muted { margin-top: var(--s3); font-size: var(--text-lg); }
@@ -16,18 +16,16 @@
 .auth-art { position: relative; isolation: isolate; overflow: hidden; display: grid; place-content: end center; padding-bottom: 46dvh; }
 .auth-art p { display: grid; gap: var(--s2); justify-items: center; text-align: center; font-family: var(--display); font-weight: var(--display-weight); letter-spacing: var(--display-spacing); animation: rise 900ms var(--rise); }
 .auth-art .today-day { font-size: clamp(3rem, 7vw, 6.5rem); }
-.auth-edge, .auth-art .glow { position: absolute; inset: 62% -10% -20%; border-radius: 50% 50% 0 0 / 22%; }
-.auth-art .glow { animation: dawn 1800ms var(--rise); }
+.auth-edge { position: absolute; inset: 62% -1rem -2rem; }
 
 @media (max-width: 56rem) {
   .auth { grid-template-columns: minmax(0, 1fr); grid-template-rows: 13rem 1fr; }
   .auth-art { grid-row: 1; }
-  .auth-sheet { border-radius: var(--radius-xl) var(--radius-xl) 0 0; padding: var(--s5) var(--s5); }
+  .auth-sheet { padding: var(--s5) var(--s5); }
   .auth-form { margin-block: 0; margin-inline: auto; }
   .auth-brand { justify-content: center; }
   .auth-art { place-content: center; padding: 0 0 var(--s5); }
   .auth-art .today-day { font-size: 2.75rem; }
-  .auth-edge { display: none; }
-  .auth-art .glow { inset: 88% 0 -40%; }
+  .auth-edge { inset: 100% -1rem -2rem; }
 }
 @media (max-height: 34rem) and (max-width: 56rem) { .auth { grid-template-rows: 6rem 1fr; } }

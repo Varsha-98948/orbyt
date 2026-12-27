@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { api } from '../lib/api'
 import { navigate, pagePath } from '../lib/router'
-import { styleOf } from '../lib/modes'
+import { styleOf, toneProps } from '../lib/modes'
 import type { ModeInfo, PageGraph } from '../lib/types'
 import { EmptyState, ErrorNotice, Skeleton } from '../ui/Feedback'
 import { Link } from '../ui/Link'
@@ -103,7 +103,7 @@ export function PageMap() {
           ))}
           {map.points.map((p, i) => (
             <a
-              key={p.id} href={pagePath(p.id)} aria-label={`${p.title}, ${p.mode}`} className={focus !== null && !near.has(i) ? 'is-far' : ''} data-tone={styleOf(modes, p.mode).tone}
+              key={p.id} href={pagePath(p.id)} aria-label={`${p.title}, ${p.mode}`} className={focus !== null && !near.has(i) ? 'is-far' : ''} {...toneProps(styleOf(modes, p.mode).tone)}
               onMouseEnter={() => setFocus(i)} onFocus={() => setFocus(i)} onBlur={() => setFocus(null)}
               onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); navigate(pagePath(p.id)) }}
             >

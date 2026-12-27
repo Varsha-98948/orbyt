@@ -17,12 +17,14 @@ Browser ── sign in, get a token ──────────► Neon Auth
 | Folder | Holds |
 | --- | --- |
 | `server/routes` | HTTP endpoints: read input, call a service, shape the answer |
-| `server/services` | Rules and SQL for pages, modes, sharing, interface settings, recipes, scheduling, the assistant |
-| `server/lib` | Database access, sign-in checks, migrations, HTTP helpers, validation, dates |
+| `server/services` | Rules and SQL for pages, modes, sharing, interface settings, recipes, scheduling, connections, holidays, notifications, the assistant |
+| `server/lib` | Database access, sign-in checks, migrations, HTTP helpers, validation, dates, sending to other websites |
 | `migrations` | Numbered SQL files, the only place that changes the schema |
 | `src/screens`, `src/dialogs`, `src/shell` | What the user sees: screens, dialogs, and the frame around them |
-| `src/editor` | The block editor, its saving, the read-only view of a page, and reading pasted text |
-| `src/study` | The notepad that floats over ChatGPT |
+| `src/editor` | The block editor, its saving, the read-only view of a page, reading pasted text, marks, tables, code colours and formulas |
+| `src/study` | The small notepad that stays on top of ChatGPT |
+| `src/dashboard` | The home screen: tiles, arranging them, and what they show |
+| `src/help` | The tour, the guide and the shortcuts |
 | `src/state` | Signed-in session, loaded workspace, messages |
 | `src/ui`, `src/styles` | Shared components and design tokens |
 | `src/lib` | API client, router, dates, commands, types |
@@ -65,6 +67,10 @@ Each open page has one `PageDocument` (`src/editor/pageDocument.ts`), which live
 - After a 409, changes to different blocks are merged. If both sides changed the same block, the user chooses, and the other version goes to the page history.
 - If loading fails, the page is not editable, so an empty page can't replace a real one.
 
+Undo and redo cover the whole page and live in the same object, so they also know what was added from the study window. A run of typing is one step. The history is dropped when a version from elsewhere arrives, because going back past it would undo someone else's work.
+
+Marks such as bold are stored as the characters that make them (`**bold**`), so a page is always plain text underneath. The editor draws the marks over a plain text field; `src/editor/caret.ts` and `offsetAt` translate between what is drawn and what is stored. A block's nesting is a number in its properties, and what sits inside a toggle is whatever follows it at a deeper level. A table is text with tabs and line breaks.
+
 Blocks keep their IDs between saves, so tasks shown on the home screen stay linked.
 
 ## Sharing a page
@@ -75,17 +81,41 @@ Blocks keep their IDs between saves, so tasks shown on the home screen stay link
 
 Pages inside a shared page are not shared.
 
+A whole mode is shared the same way, in `workspace_mode_members`. It covers every page in the mode, now and later. Someone who may edit can also add pages to it; those belong to the owner. Deadlines, recipes and the home screen are not shared.
+
+## Notifications
+
+`workspace_notifications` holds facts, such as who shared which page; the app turns them into sentences. `once` stops the same thing from being announced twice. An invite counts only once the address is confirmed, like the page itself. Edits by one person to one page become one notice a day. The app asks for news once a minute, only while its tab is visible and in use.
+
 ## Modes
 
 A mode is a name, a tone and a symbol in `workspace_modes`. Pages, deadlines, recipes and the open mode refer to it by name with foreign keys, so a rename reaches all of them. Personal can't be renamed or deleted, and takes over what was in a deleted mode.
 
 Blueprints, which came before sharing and custom modes, are gone from the app. Their tables are untouched and are part of the data export.
 
+## Connections
+
+- **Out:** a recipe step posts a message to an address the user pasted. Such an address must never reach the server's own network, so `server/lib/outbound.js` looks the name up, checks every answer, connects to exactly the checked address, allows only https without a port, and follows no redirects. Addresses are secrets: the app never sends one back to the browser in full.
+- **In:** `POST /api/hooks/<token>` queues a run of one recipe. The token is the only key and can be replaced. What was sent can be used as `{{name}}` in the steps. Calls are limited in size and number, and wait their turn, because a recipe runs once at a time.
+- **Calendar:** `GET /api/calendar/<token>.ics` lists the user's deadlines until it is turned off.
+
+## Home screen
+
+A home is a list of tiles per mode, kept in the interface settings: a type, a title, a width and what the tile needs, such as a date. `server/services/interface.js` checks each one, and `src/dashboard/catalogue.ts` says what can be added.
+
+## Calendar and holidays
+
+The calendar tile (`src/dashboard/Calendar.tsx`, key `agenda`) shows a month with deadlines and holidays. `GET /api/workspace/holidays?year=&country=` gives a year, the weeks before it and the first months of the next. Without a country the server takes the one of the user's time zone; a choice is kept in the tile's settings.
+
+`server/services/holidays.js` reads the public holiday calendars that Google publishes for each country. They need no account or key, and nothing about the user is sent. Each country is asked for once a day and kept in memory for everyone. If the source is down, the last answer stays in use; if there is none, the calendar still works and says that holidays can't be loaded. `server/lib/ics.js` reads the format.
+
 ## Study with ChatGPT
 
-ChatGPT doesn't allow other sites to show it inside them, so Orbyt opens a small notepad window that stays on top (Document Picture-in-Picture), or an ordinary window where the browser has no such thing. It is drawn by the same React app and writes through the same page document as the editor. Nothing is sent to ChatGPT except a question the user types, in the address that is opened, or a block they choose "Ask ChatGPT about this" for.
+ChatGPT doesn't allow other sites to show it inside them. So a small notepad (Document Picture-in-Picture; an ordinary small window where the browser lacks that) stays on top while the user is in ChatGPT. The page itself stays where it was. What is pasted or dropped on the notepad lands at the end of the page. What was copied is offered when the user comes back, but only if they once allowed Orbyt to read the clipboard.
 
-`src/editor/importText.ts` turns pasted HTML or Markdown into blocks. HTML is parsed without running anything in it, and only text is kept.
+Orbyt has no connection to an account there and pays for nothing. ChatGPT gets only what the user sends: a question they type, or words they select and ask about. It travels in the address that is opened.
+
+`src/editor/importText.ts` turns pasted HTML or Markdown into blocks. HTML is parsed without running anything in it, and only text is kept. Formulas arrive as LaTeX and become readable characters (`math.ts`).
 
 ## Scheduled recipes
 
@@ -107,8 +137,16 @@ There are no "down" files. To go back, restore the Neon branch made before migra
 
 ## Design system
 
-One idea runs through every screen: a dark sheet with light coming over its edge. The light stands where the sun is in the day (`src/ui/sun.ts`), and its colour is the colour of action. On the home screen and before signing in, the edge is curved.
+Tokens are in `src/styles/tokens.css`, with light and dark values side by side. Dark is the default. `data-tone` sets the colours of a mode for everything inside it. The colours that mark a mode were checked together for colour-blind readers; check again after changing one.
 
-Tokens are in `src/styles/tokens.css`, with light and dark values side by side. Dark is the default. `data-tone` sets the colours of a mode for everything inside it. `data-look` is the theme: it may change the paper, type, corners and light, but never what a token means. The build turns `light-dark()` into variables that are fixed where they are declared, so check every look in the production build, in light too. The `sky` class is for things on the dark frame, which stays dark in both themes, and `lit` and `glow` draw the edge. The colours that mark a mode were checked together for colour-blind readers; check again after changing one. Each look draws its own moving backdrop in `src/ui/Backdrop.tsx`, one small WebGL shader. It is calmed wherever there is text, stands still with reduced motion, and leaves plain colour if WebGL is missing. The title of a screen or dialog and large figures use Bodoni Moda in most looks; everything else uses Schibsted Grotesk.
+`data-look` is the theme. Six are quiet: paper, colour and type, nothing more. Eight are worlds of their own, each in one file in `src/styles/worlds`: it may change paper, type, corners, edges, shadows and how things move, but never what a token means or where a control can be found. Each world has one drawing behind the page, a small WebGL shader in `src/ui/scenes.ts`. It is gentle unless the user asks for the full one, follows the pointer, stands still with reduced motion, and leaves plain colour if WebGL is missing. `LookArt.tsx` draws the small pictures in the picker.
 
-Movement is in `src/ui/motion.ts` and the easing tokens. Everything works without it when reduced motion is asked for, and everything that can be dragged or swiped also has a button or menu item. Deleting for good needs the button to be held (`src/ui/HoldButton.tsx`); the keyboard and assistive technology can do the same. Shared components in `src/ui` cover buttons, fields, dialogs, menus, tabs, messages and empty, loading and error states. Dialogs use the browser's own `<dialog>`. Shadows are used only for things that float.
+On top of a theme come the user's own choices (`src/state/style.ts`): colours, fonts, corners, sizes, movement and the place of the bar. They are kept in the browser. Colours that would make text hard to read are shifted until it isn't.
+
+The bar (`src/shell/Dock.tsx`) is an orbit at the bottom: the button in the middle is the open mode, and the others swing out around it. It can also be a sidebar on the left or right.
+
+To add a world: an entry in `LOOKS` (`src/state/ui.ts`), a stylesheet, a scene and a picture. The browser tests check contrast and small screens for each one. The build turns `light-dark()` into variables that are fixed where they are declared, so look at the production build too. The `sky` class is for things on the frame, and `lit` and `glow` draw the edge of the sheet.
+
+Movement is in `src/ui/motion.ts` and the easing tokens. Dialogs are sheets on a spring (`src/ui/sheet.ts`): they can be pulled by the head and thrown away. Menus grow from the button they belong to. Everything works without movement when reduced motion is asked for, and everything that can be dragged or swiped also has a button or menu item. Deleting for good needs the button to be held (`src/ui/HoldButton.tsx`); the keyboard and assistive technology can do the same.
+
+Shared components in `src/ui` cover buttons, fields, dialogs, menus, tabs, messages and empty, loading and error states. Dialogs use the browser's own `<dialog>`.

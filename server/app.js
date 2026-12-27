@@ -1,10 +1,14 @@
-import { HttpError, Router, createRateLimiter, describeError, newRequestId, readJson, sendJson, toErrorResponse } from './lib/http.js';
+import { HttpError, Router, createRateLimiter, describeError, newRequestId, readBody, readJson, sendJson, toErrorResponse } from './lib/http.js';
 import { workspaceRoutes } from './routes/workspace.js';
 import { pageRoutes } from './routes/pages.js';
 import { itemRoutes } from './routes/items.js';
 import { modeRoutes } from './routes/modes.js';
 import { sharingRoutes } from './routes/sharing.js';
 import { recipeRoutes } from './routes/recipes.js';
+import { connectionRoutes } from './routes/connections.js';
+import { createCalendarFetcher, createSender } from './lib/outbound.js';
+import { createHolidays } from './services/holidays.js';
+import { TOKEN, calendarFeed, readPayload, receiveHook } from './services/connections.js';
 import { readLinkedPage } from './services/sharing.js';
 
 /**
@@ -16,19 +20,23 @@ import { readLinkedPage } from './services/sharing.js';
  * @param {ReturnType<typeof import('./lib/http.js').createLogger>} deps.logger
  * @param {{ wake: () => void }} [deps.scheduler]
  * @param {() => Date} [deps.now]
- * @param {{ perUser?: number, perClient?: number }} [deps.limits] Requests per minute.
+ * @param {ReturnType<typeof createSender>} [deps.send] Posts to other websites.
+ * @param {ReturnType<typeof createHolidays>} [deps.holidays] Reads the holidays of a country.
+ * @param {{ perUser?: number, perClient?: number, perHook?: number }} [deps.limits] Requests per minute.
  */
-export function createApi({ db, authenticate, logger, scheduler, now = () => new Date(), limits = {} }) {
+export function createApi({ db, authenticate, logger, scheduler, now = () => new Date(), send = createSender(), holidays = createHolidays({ fetchCalendar: createCalendarFetcher(), onProblem: (err) => logger.warn('holidays could not be read', describeError(err)) }), limits = {} }) {
   const router = new Router();
-  workspaceRoutes(router);
+  workspaceRoutes(router, holidays);
   pageRoutes(router);
   itemRoutes(router);
   modeRoutes(router);
   sharingRoutes(router);
   recipeRoutes(router);
+  connectionRoutes(router);
 
   const limitUser = createRateLimiter({ limit: limits.perUser ?? 300, windowMs: 60_000 });
   const limitClient = createRateLimiter({ limit: limits.perClient ?? 600, windowMs: 60_000 });
+  const limitHook = createRateLimiter({ limit: limits.perHook ?? 30, windowMs: 60_000 });
   const refuse = (retryAfter) => new HttpError(429, 'rate_limited', 'Too many requests. Please wait a moment.', { retryAfter });
 
   /** @returns {Promise<boolean>} whether the request was for the API */
@@ -38,8 +46,8 @@ export function createApi({ db, authenticate, logger, scheduler, now = () => new
 
     const started = performance.now();
     const requestId = newRequestId();
-    // A shared link is a key, and a mode's name is the user's own text. Neither belongs in the logs.
-    const logPath = target.pathname.replace(/^(\/api\/shared\/|\/api\/workspace\/modes\/).*/, '$1:name').replace(/[0-9a-f-]{36}/gi, ':id');
+    // Private addresses are keys, and a mode's name is the user's own text. Neither belongs in the logs.
+    const logPath = target.pathname.replace(/^(\/api\/(?:shared|hooks|calendar|workspace\/modes)\/).*/, '$1:name').replace(/[0-9a-f-]{36}/gi, ':id');
     res.setHeader('X-Request-Id', requestId);
     let userId;
     try {
@@ -62,11 +70,27 @@ export function createApi({ db, authenticate, logger, scheduler, now = () => new
       const waitClient = limitClient(client);
       if (waitClient) throw refuse(waitClient);
 
-      // The only content that can be read without signing in.
+      // What works without signing in: each address is itself the key.
       const linked = /^\/api\/shared\/([^/]+)$/.exec(target.pathname);
       if (linked && req.method === 'GET') {
         res.setHeader('X-Robots-Tag', 'noindex');
         sendJson(res, 200, { ok: true, page: await readLinkedPage(db, linked[1]) });
+        return true;
+      }
+
+      const hook = /^\/api\/hooks\/([^/]+)$/.exec(target.pathname);
+      if (hook && req.method === 'POST') {
+        const wait = TOKEN.test(hook[1]) ? limitHook(hook[1]) : null;
+        if (wait) throw refuse(wait);
+        await receiveHook(db, hook[1], readPayload(await readBody(req, 64 * 1024), String(req.headers['content-type'] ?? '')));
+        scheduler?.wake();
+        sendJson(res, 202, { ok: true });
+        return true;
+      }
+      const calendar = /^\/api\/calendar\/([^/]+)\.ics$/.exec(target.pathname);
+      if (calendar && req.method === 'GET') {
+        const feed = await calendarFeed(db, calendar[1]);
+        res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'private, max-age=300', 'X-Robots-Tag': 'noindex' }).end(feed);
         return true;
       }
 
@@ -80,7 +104,7 @@ export function createApi({ db, authenticate, logger, scheduler, now = () => new
       if ('allowed' in route) throw new HttpError(405, 'method_not_allowed', 'This action is not supported here.');
 
       const result = await route.handler({
-        db, user, now, scheduler, logger, params: route.params, query: target.searchParams, body: () => readJson(req),
+        db, user, now, scheduler, logger, send, params: route.params, query: target.searchParams, body: () => readJson(req),
       });
       const { status = 200, ...data } = result;
       sendJson(res, status, { ok: true, ...data });

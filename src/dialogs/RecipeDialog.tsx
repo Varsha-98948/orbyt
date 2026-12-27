@@ -1,15 +1,20 @@
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { copy } from '../lib/copy'
 import { ACTION_LABELS, DAYS, DAY_NAMES, DUE_OPTIONS, emptyStep } from '../lib/recipes'
 import { RECIPE_TEMPLATES, forModes } from '../lib/templates'
+import { hookAddress } from '../lib/router'
 import { TOOLS } from '../lib/tools'
 import type { ActionId, Mode, RecipeCondition, RecipeDraft, RecipeStep } from '../lib/types'
+import { loadConnections, useConnections } from '../state/connections'
 import { toast } from '../state/feedback'
+import { closeDialog } from '../state/ui'
 import { actions, useWorkspace } from '../state/workspace'
 import { Button, IconButton } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
 import { Checkbox, Field, Segments } from '../ui/Field'
+import { Link } from '../ui/Link'
 import { ModePicker } from '../ui/Mode'
 import { useAction } from '../ui/useAction'
 import { PageOptions } from './CreateDialogs'
@@ -17,19 +22,23 @@ import { PageOptions } from './CreateDialogs'
 const blank = (mode: Mode): RecipeDraft => ({
   name: '', description: '', mode, enabled: true, trigger_type: 'manual', trigger_config: {}, conditions: [], actions: [emptyStep('page:create', mode)], failure_policy: 'stop',
 })
+const FROM_A_CALL = (mode: Mode): Partial<RecipeDraft> => ({ trigger_type: 'webhook', actions: [{ action_id: 'page:create', params: { title: '{{title}}', mode, icon: '📥', initial_content: '{{text}}' } }] })
 const WEEKDAY_NAMES = DAYS.map((d) => DAY_NAMES[d])
 
-export default function RecipeDialog({ onClose, recipeId, template }: { onClose: () => void; recipeId?: string; template?: number }) {
+export default function RecipeDialog({ onClose, recipeId, template, trigger }: { onClose: () => void; recipeId?: string; template?: number; trigger?: 'webhook' }) {
   const { recipes, settings, workspace, modes } = useWorkspace()
   const existing = recipes.find((r) => r.id === recipeId)
   const [draft, setDraft] = useState<RecipeDraft>(() => {
-    const from = existing ?? (template === undefined ? blank(settings.active_mode) : forModes(RECIPE_TEMPLATES[template], modes.map((m) => m.name), settings.active_mode))
+    const from = existing ?? (template === undefined ? { ...blank(settings.active_mode), ...(trigger && FROM_A_CALL(settings.active_mode)) } : forModes(RECIPE_TEMPLATES[template], modes.map((m) => m.name), settings.active_mode))
     const { name, description, mode, enabled, trigger_type, trigger_config, conditions, actions: steps, failure_policy } = from
     return { name, description, mode, enabled, trigger_type, trigger_config, conditions: conditions.filter((c) => c.field !== 'always'), actions: steps, failure_policy }
   })
   const { busy, error, setError, run } = useAction()
   const set = (changes: Partial<RecipeDraft>) => setDraft((d) => ({ ...d, ...changes }))
   const scheduled = draft.trigger_type === 'scheduled'
+  const called = draft.trigger_type === 'webhook'
+  /** Nobody is there to see a website open. */
+  const alone = scheduled || called
   const days = draft.trigger_config.days ?? []
 
   const setStep = (i: number, step: RecipeStep) => set({ actions: draft.actions.map((s, j) => (j === i ? step : s)) })
@@ -50,7 +59,7 @@ export default function RecipeDialog({ onClose, recipeId, template }: { onClose:
 
   return (
     <Dialog
-      wide title={existing ? 'Edit recipe' : 'New recipe'} description="A recipe does a series of steps for you, when you run it or on a schedule." onClose={onClose} onSubmit={() => void save()}
+      wide title={existing ? 'Edit recipe' : 'New recipe'} description="A recipe does a series of steps for you, when you run it, on a schedule, or when another website calls it." onClose={onClose} onSubmit={() => void save()}
       footer={
         <>
           {error && <p className="form-error push" role="alert">{error}</p>}
@@ -73,7 +82,7 @@ export default function RecipeDialog({ onClose, recipeId, template }: { onClose:
             trigger_type,
             trigger_config: trigger_type === 'scheduled' && !days.length ? { schedule_time: '09:00', days: DAYS.slice(0, 5) } : draft.trigger_config,
           })}
-          options={[{ value: 'manual', label: 'When I run it' }, { value: 'scheduled', label: 'On a schedule' }]}
+          options={[{ value: 'manual', label: 'I run it' }, { value: 'scheduled', label: 'On a schedule' }, { value: 'webhook', label: 'A website calls' }]}
         />
         {scheduled && (
           <div className="schedule">
@@ -97,6 +106,8 @@ export default function RecipeDialog({ onClose, recipeId, template }: { onClose:
           </div>
         )}
 
+        {called && <Hook id={existing?.id} />}
+
         <h3 className="form-heading">Steps</h3>
         <ol className="step-editors">
           {draft.actions.map((step, i) => (
@@ -108,7 +119,7 @@ export default function RecipeDialog({ onClose, recipeId, template }: { onClose:
                   onChange={(e) => setStep(i, emptyStep(e.target.value as ActionId, draft.mode))}
                 >
                   {(Object.keys(ACTION_LABELS) as ActionId[]).map((id) => (
-                    <option key={id} value={id} disabled={scheduled && id === 'tool:open'}>{ACTION_LABELS[id]}{scheduled && id === 'tool:open' ? ' (not on a schedule)' : ''}</option>
+                    <option key={id} value={id} disabled={alone && id === 'tool:open'}>{ACTION_LABELS[id]}{alone && id === 'tool:open' ? ' (only when you run it)' : ''}</option>
                   ))}
                 </select>
                 <IconButton label={`Move step ${i + 1} up`} icon={<ArrowUp />} disabled={i === 0} onClick={() => moveStep(i, -1)} />
@@ -116,7 +127,7 @@ export default function RecipeDialog({ onClose, recipeId, template }: { onClose:
                 <IconButton label={`Remove step ${i + 1}`} icon={<Trash2 />} disabled={draft.actions.length === 1} onClick={() => set({ actions: draft.actions.filter((_, j) => j !== i) })} />
               </div>
               <StepFields step={step} mode={draft.mode} onChange={(params) => setStep(i, { ...step, params: { ...step.params, ...params } })} />
-              {scheduled && step.action_id === 'tool:open' && <p className="field-error">Opening a website needs your browser, so it can’t run on a schedule. Choose another step.</p>}
+              {alone && step.action_id === 'tool:open' && <p className="field-error">Opening a website needs your browser, so it only works when you run the recipe. Choose another step.</p>}
             </li>
           ))}
         </ol>
@@ -152,6 +163,15 @@ function StepFields({ step, mode, onChange }: { step: RecipeStep; mode: Mode; on
           <div className="span"><Field label="First lines"><textarea maxLength={5000} rows={2} placeholder="Optional" {...text('initial_content')} /></Field></div>
         </div>
       )
+    case 'page:append':
+      return (
+        <div className="step-fields">
+          {pageSelect}
+          <div className="span"><Field label="Text" hint="It goes at the end of the page. {{date}} becomes the day it runs."><textarea required maxLength={5000} rows={2} {...text('content')} /></Field></div>
+        </div>
+      )
+    case 'web:send':
+      return <SendFields site={text('connection_id')} message={text('message')} />
     case 'task:add-checklist-item':
       return <div className="step-fields"><Field label="Task"><input required maxLength={500} {...text('content')} /></Field>{pageSelect}</div>
     case 'task:create-deadline': {
@@ -188,6 +208,41 @@ function StepFields({ step, mode, onChange }: { step: RecipeStep; mode: Mode; on
     case 'tool:open':
       return <div className="step-fields"><Field label="Website"><select {...text('tool_id')}>{TOOLS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></Field></div>
   }
+}
+
+type Bound = { value: string; onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => void }
+function SendFields({ site, message }: { site: Bound; message: Bound }) {
+  const data = useConnections()
+  useEffect(() => { if (!data) void loadConnections().catch(() => {}) }, [data])
+  if (data && !data.connections.length) {
+    return <p className="muted step-note">No website is connected yet. <Link className="sweep" to="/automations/connections" onClick={closeDialog}>Connect one</Link>, then come back to this recipe.</p>
+  }
+  return (
+    <div className="step-fields">
+      <Field label="Website"><select required {...site}><option value="" disabled>Choose a website</option>{data?.connections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+      <div className="span"><Field label="Message" hint="{{date}} and {{weekday}} become the day it runs."><textarea required maxLength={2000} rows={2} {...message} /></Field></div>
+    </div>
+  )
+}
+
+/** The address other websites call, and what they can send. */
+function Hook({ id }: { id?: string }) {
+  const { recipes } = useWorkspace()
+  const recipe = recipes.find((r) => r.id === id)
+  const { busy, error, run } = useAction()
+  const address = recipe?.hook_token ? hookAddress(recipe.hook_token) : null
+  return (
+    <div className="hook">
+      {address ? (
+        <>
+          <div className="share-url"><input className="input" readOnly aria-label="Address to call" value={address} onFocus={(e) => e.target.select()} /><Button icon={<Copy aria-hidden />} onClick={() => void copy(address, 'Address copied')}>Copy</Button></div>
+          <p className="muted">Anyone who has this address can start the recipe. <button type="button" className="text-button" disabled={busy} onClick={() => void run(async () => { const { hook_token } = await api.recipes.newHook(recipe!.id); actions.upsertRecipe({ ...recipe!, hook_token }); toast('New address. The old one no longer works.') })}>Replace it</button> if it gets out.</p>
+        </>
+      ) : <p className="muted">You get a secret address when you save. Paste it into a form, a phone shortcut, Zapier or anything else that can send a POST request.</p>}
+      <p className="muted">Use what arrives by its name in double braces. A site that sends <code>{'{"title": "Milk"}'}</code> fills in <code>{'{{title}}'}</code>. Plain text is <code>{'{{text}}'}</code>.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </div>
+  )
 }
 
 const CONDITIONS: [RecipeCondition['field'], string][] = [['day_of_week', 'The day is'], ['pending_deadlines', 'Open deadlines, at least'], ['page_count', 'Pages in the mode, at least']]

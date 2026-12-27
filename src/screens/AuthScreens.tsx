@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
+import { wearTone } from '../lib/modes'
 import { authClient, authErrorMessage } from '../lib/auth'
 import { navigate, usePath } from '../lib/router'
 import { useStore } from '../state/feedback'
@@ -51,11 +52,11 @@ function AuthFrame({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.title = 'Orbyt'
   }, [])
-  useLayoutEffect(() => { document.documentElement.dataset.tone = 'indigo' }, [])
+  useLayoutEffect(() => { wearTone('indigo') }, [])
   return (
     <div className="auth">
       <main className="auth-sheet"><p className="auth-brand"><OrbytMark />Orbyt</p><div className="auth-form">{children}</div></main>
-      <aside className="auth-art sky" style={sunlight()} aria-hidden><Backdrop /><p><Today /></p><i className="glow" /><i className="auth-edge lit" /></aside>
+      <aside className="auth-art sky" style={sunlight()} aria-hidden><Backdrop /><p><Today /></p><i className="auth-edge lit" /></aside>
     </div>
   )
 }

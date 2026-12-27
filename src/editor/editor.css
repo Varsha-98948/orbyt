@@ -1,5 +1,5 @@
 .editor { font-size: 1.0625rem; line-height: 1.65; display: flex; flex-direction: column; flex: 1; }
-.block { position: relative; display: flex; align-items: flex-start; gap: var(--s3); padding: 0.1875rem 0; }
+.block { position: relative; display: flex; align-items: flex-start; gap: var(--s3); padding: 0.1875rem 0; margin-left: calc(var(--depth, 0) * 1.625rem); }
 .block-text { flex: 1; min-width: 0; }
 .block .marker { flex: none; min-width: 1.125rem; color: var(--muted); }
 .block .check { margin-top: 0.22rem; }
@@ -17,9 +17,67 @@
 .block-heading-3 { font-size: 1.125rem; font-weight: 600; line-height: 1.4; letter-spacing: -0.01em; padding-top: var(--s3); }
 .block:first-child { padding-top: 0; }
 .is-done .grow-text { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line-strong); }
-.block-code .block-text { background: var(--sunken); border-radius: var(--radius); padding: var(--s2) var(--s3) var(--s3); }
+.block-code .block-text { background: var(--sunken); border-radius: var(--radius); padding: var(--s3) var(--s4); }
 .block-code .grow { font-family: var(--mono); font-size: var(--text-sm); line-height: 1.6; tab-size: 2; }
-.block-code .input-compact { border-color: transparent; background-color: transparent; color: var(--muted); margin-left: calc(-1 * var(--s3)); min-height: 1.75rem; }
+.code-head { display: flex; align-items: center; justify-content: space-between; margin: calc(-1 * var(--s1)) 0 var(--s2); }
+.editor .block-code .code-head select.input-compact { width: auto; border: 0; box-shadow: none; background-color: transparent; color: var(--muted); font-family: var(--font); min-height: 1.75rem; margin-left: calc(-1 * var(--s2)); padding-left: var(--s2); }
+.code-head .text-button { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 1.75rem; font-size: var(--text-sm); }
+.code-head svg { width: 0.875rem; height: 0.875rem; }
+.shade-comment { color: var(--muted); font-style: italic; }
+.shade-string { color: var(--success); }
+.shade-number { color: var(--warning); }
+.shade-keyword { color: var(--accent); }
+.shade-name { color: color-mix(in oklab, var(--accent) 45%, var(--text)); }
+
+/* Marks inside a line. While the cursor is in the line they must not change the width of anything, or it would sit in the wrong place. */
+.grow-text strong { font-weight: 700; }
+.block:focus-within .grow-text strong { font-weight: inherit; -webkit-text-stroke: 0.035em currentColor; }
+td:focus-within .grow-text strong { font-weight: inherit; -webkit-text-stroke: 0.035em currentColor; }
+.grow-text .sign { color: var(--muted); opacity: 0.75; }
+.editor mark { background: color-mix(in oklab, var(--accent) 34%, transparent); color: inherit; border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.editor .block-text > :not(pre) code, .editor .block-text > code, .editor .grow-text code, .editor p code, .editor td code, .editor th code { font-family: var(--mono); font-size: 0.875em; background: var(--active); border-radius: 4px; padding: 0.1em 0.3em; }
+.editor .block:focus-within .grow-text code { font: inherit; padding: 0; }
+.editor s { color: var(--muted); }
+
+/* Toggles */
+.fold { flex: none; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; margin: 0.15rem -0.375rem 0 -0.25rem; border-radius: var(--radius-s); color: var(--muted); cursor: pointer; transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease); }
+.fold:hover { background: var(--active); color: var(--text); }
+.fold svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: rotate var(--slow) var(--spring); }
+.fold[aria-expanded='true'] svg, details[open] > summary .fold svg { rotate: 90deg; }
+.block-toggle { font-weight: 550; }
+.fold-empty { display: block; margin: 0.125rem 0 0.25rem; color: var(--muted); font-size: var(--text-base); font-weight: 400; }
+.fold-empty:hover { color: var(--text); }
+/* What a toggle holds unrolls from its line. */
+.block:is(.block-toggle ~ .block):not(.is-lifted) { animation: unroll 320ms var(--rise) backwards; }
+@keyframes unroll { from { opacity: 0; translate: 0 -0.375rem; } }
+.page-view summary { list-style: none; cursor: pointer; }
+.page-view summary::-webkit-details-marker { display: none; }
+
+.block-quote .block-text { padding-left: var(--s4); border-left: 3px solid var(--accent); font-size: 1.125em; font-style: normal; color: color-mix(in oklab, var(--text) 88%, var(--bg)); }
+.page-view blockquote.block { margin-block: 0; }
+.block-callout { padding: var(--s1) 0; isolation: isolate; }
+.block-callout::before { content: ''; position: absolute; inset: var(--s1) 0; z-index: -1; border-radius: var(--radius-l); background: var(--accent-soft); }
+.block-callout > .block-text { padding: var(--s3) var(--s4) var(--s3) 0; }
+.callout-sign { flex: none; width: 2rem; margin: 0.6875rem 0 0 var(--s3); font-size: 1.25rem; line-height: 1.4; text-align: center; border-radius: var(--radius-s); transition: scale var(--slow) var(--pop); }
+button.callout-sign:hover { scale: 1.18; }
+
+.block-divider { align-items: center; min-height: 1.75rem; }
+.editor hr { flex: 1; height: 0; border: 0; border-top: 1px solid var(--line-strong); opacity: 0.7; margin: 0; }
+
+/* Tables */
+.table-wrap { flex: 1; min-width: 0; padding: var(--s1) 0; }
+.table-scroll { overflow-x: auto; border-radius: var(--radius); box-shadow: inset 0 0 0 1px var(--line); }
+.editor table { width: 100%; border-collapse: collapse; font-size: var(--text-lg); line-height: 1.5; }
+.editor :is(td, th) { min-width: 7rem; padding: var(--s2) var(--s3); text-align: left; vertical-align: top; font-weight: inherit; border: 1px solid var(--line); overflow-wrap: break-word; }
+.editor tr:first-child > * { border-top-color: transparent; }
+.editor tr:last-child > * { border-bottom-color: transparent; }
+.editor tr > :first-child { border-left-color: transparent; }
+.editor tr > :last-child { border-right-color: transparent; }
+.editor .has-header tr:first-child > th, .editor thead th { background: var(--hover); font-weight: 600; }
+.editor thead + tbody tr:first-child > td { border-top-color: var(--line); }
+.editor .table-wrap :is(td, th):focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.table-tools { display: flex; gap: 2px; height: 0; opacity: 0; overflow: hidden; transition: height var(--slow) var(--rise), opacity var(--fast) var(--ease); }
+.table-wrap:focus-within .table-tools, .block:hover .table-tools { height: 2.125rem; opacity: 1; padding-top: var(--s1); overflow: visible; }
 
 /* Tools sit in the margin and appear when the block is in use. */
 .block-tools { position: absolute; right: 100%; top: 0.1rem; display: flex; padding-right: var(--s2); opacity: 0; transition: opacity var(--fast) var(--ease); }
@@ -28,22 +86,42 @@
 .block-heading-1 .block-tools { top: 1.65rem; }
 .block-heading-2 .block-tools { top: 1.05rem; }
 .block-heading-3 .block-tools { top: 0.72rem; }
+.block-code .block-tools, .block-callout .block-tools, .block-table .block-tools { top: 0.5rem; }
+.block-callout .block-tools { top: 1rem; }
+.block-divider .block-tools { top: 0; }
 .block:first-child .block-tools { top: 0.1rem; }
 
 .editor-tail { flex: 1; min-height: 8rem; cursor: text; }
+.quick-add { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s6); }
+.quick-add button { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.25rem; padding: 0 0.8rem; border-radius: 99px; color: var(--muted); font-size: var(--text-sm); box-shadow: inset 0 0 0 1px var(--line); transition: scale 0.35s var(--spring), color 0.15s, background-color 0.15s; }
+.quick-add button:hover { color: var(--text); background: var(--hover); scale: 1.05; }
+.quick-add button:active { scale: 0.94; }
+.quick-add svg { width: 1rem; height: 1rem; }
+.quick-add .fold-all { margin-left: auto; box-shadow: none; }
 .editor-tail:focus-visible { outline-offset: -4px; }
 
 /* No margin to use on small screens: one options button, at the end of the line. */
+/* Wide tables are pushed sideways, rather than cutting words in two. */
+@media (max-width: 40rem) { .editor :is(th, td) { min-width: 8.75rem; } }
 @media (max-width: 60rem) {
   .block { padding-right: 2rem; }
   .block-tools { right: 0; left: auto; padding: 0; }
   .block-tools .btn { width: 1.75rem; }
-  .block-tools > .btn:first-child { display: none; }
+  .block-tools [aria-label='Add a line below'] { display: none; }
 }
 
 /* Reading */
-.page-view .block { overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; }
+.page-view .block { overflow-wrap: anywhere; white-space: pre-wrap; margin-block: 0; margin-right: 0; }
 .page-view h2.block, .page-view h3.block, .page-view h4.block { display: block; text-wrap: balance; }
+.page-view details { display: block; }
+.page-view .block-text { white-space: pre-wrap; }
 .page-view pre { margin: 0; font-family: var(--mono); font-size: var(--text-sm); line-height: 1.6; white-space: pre-wrap; tab-size: 2; }
 .check-mark { flex: none; width: 1.1875rem; height: 1.1875rem; margin-top: 0.28rem; border: 1.5px solid var(--line-strong); border-radius: 50%; }
 .check-mark.is-on { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 3px var(--bg); }
+
+/* Over selected words */
+.selection-bar { min-width: 0; max-width: none; padding: 0.25rem; overflow: visible; border-radius: var(--pill); }
+.selection-bar:popover-open { display: flex; align-items: center; gap: 1px; }
+.selection-bar form { display: flex; align-items: center; gap: var(--s1); }
+.selection-bar .input { width: 14rem; border-radius: var(--pill); }
+.bar-line { width: 1px; height: 1.25rem; margin: 0 var(--s1); background: var(--line); }

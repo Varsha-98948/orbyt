@@ -58,22 +58,41 @@ test('deleting for good needs the button to be held', async ({ page, email }) =>
   await expect(page.getByText('The trash is empty')).toBeVisible()
 })
 
-test('rows can be picked up and dropped elsewhere', async ({ page, email }) => {
+test('tiles are carried to another place and pulled wider', async ({ page, email }) => {
   expect(email).toBeTruthy()
+  const titles = () => page.locator('.tile').evaluateAll((all) => all.map((t) => t.getAttribute('aria-label')))
   await page.getByRole('button', { name: 'Customise', exact: true }).click()
-  const titles = () => page.locator('.customize ol input[type=text], .customize ol .field input').evaluateAll((all) => all.map((i) => (i as HTMLInputElement).value))
-  const before = await titles()
-  await expect(page.getByRole('heading', { name: /^Customise your/ })).toBeFocused()
-  await expect(page.locator('.customize')).toBeInViewport({ ratio: 0.9 })
+  const before = (await titles()) as string[]
   await page.waitForTimeout(700)
-  const rows = page.locator('.customize ol > li')
-  const step = (await rows.nth(1).boundingBox())!.y - (await rows.nth(0).boundingBox())!.y
-  await dragBy(page, rows.nth(0).locator('.grip'), step * 2)
-  const after = [before[1], before[2], before[0], ...before.slice(3)]
-  await expect.poll(titles).toEqual(after)
+  const middle = async (l: import('@playwright/test').Locator) => { const b = (await l.boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
+  const from = await middle(page.getByRole('button', { name: /^Move Recent pages/ }))
+  const to = await middle(page.getByRole('button', { name: /^Move Tasks/ }))
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move((from.x + to.x) / 2, to.y, { steps: 8 })
+  await page.mouse.move(to.x - 10, to.y, { steps: 8 })
+  await page.mouse.up()
+  const at = (all: (string | null)[], name: string) => all.indexOf(name)
+  await expect.poll(async () => at(await titles(), 'Recent pages')).toBeLessThan(at(before, 'Recent pages'))
+  await page.waitForTimeout(700)
+
+  // The first of its row, so there is room beside it.
+  const tile = page.getByRole('region', { name: 'Recent pages', exact: true })
+  const was = Number(await tile.getAttribute('data-size'))
+  await tile.locator('.tile-stretch').scrollIntoViewIfNeeded()
+  const edge = await middle(tile.locator('.tile-stretch'))
+  const step = (await page.locator('.home-board').boundingBox())!.width / 6
+  await page.mouse.move(edge.x, edge.y)
+  await page.mouse.down()
+  await page.mouse.move(edge.x + step * 1.2, edge.y, { steps: 10 })
+  await page.mouse.up()
+  await expect.poll(async () => Number(await tile.getAttribute('data-size'))).toBeGreaterThan(was)
+  const after = await titles()
+  const wide = await tile.getAttribute('data-size')
+  await page.waitForTimeout(900)
   await page.reload()
-  await page.getByRole('button', { name: 'Customise', exact: true }).click()
-  await expect.poll(titles).toEqual(after)
+  await expect(tile).toHaveAttribute('data-size', wide!)
+  expect(await titles()).toEqual(after)
 })
 
 test('a line of a page can be dragged, and a click on its handle still opens the menu', async ({ page, email }) => {
@@ -166,12 +185,41 @@ test('controls move the way they should', async ({ page, email }) => {
   await expect(bar.locator('.topbar-title')).toHaveCSS('opacity', '1')
 })
 
+test('a sheet springs up, gives when it is pulled, and is thrown away with a flick', async ({ page, email }) => {
+  expect(email).toBeTruthy()
+  const top = () => page.getByRole('dialog').evaluate((el) => el.getBoundingClientRect().top)
+  await page.getByRole('banner').getByRole('button', { name: 'New page' }).click()
+  await page.waitForTimeout(900)
+  const rest = await top()
+  // Pulled up it only gives a little, and comes back.
+  const head = await centre(page.getByRole('dialog').locator('h2'))
+  await page.mouse.move(head.x, head.y)
+  await page.mouse.down()
+  for (let i = 1; i <= 8; i++) await page.mouse.move(head.x, head.y - i * 25)
+  const pulled = rest - (await top())
+  expect(pulled).toBeGreaterThan(8)
+  expect(pulled).toBeLessThan(45)
+  await page.mouse.up()
+  await expect.poll(top).toBeCloseTo(rest, 0)
+  // Selected words would make the next pull a drag of the words.
+  expect(await page.evaluate(() => String(getSelection()))).toBe('')
+  await dragBy(page, page.getByRole('dialog').locator('h2'), 240)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.is-ghost')).toHaveCount(0)
+  // And it opens again as if nothing had happened.
+  await page.getByRole('banner').getByRole('button', { name: 'New page' }).click()
+  await expect.poll(top).toBeCloseTo(rest, 0)
+  await page.getByLabel('Title', { exact: true }).fill('Still works')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
 test.describe('with a finger', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
   test('swiping finishes a task, and a scroll does not', async ({ page, email }) => {
     expect(email).toBeTruthy()
-    const task = page.locator('.widget-tasks .swipe').first()
+    const task = page.locator('.tile-tasks .swipe').first()
     const name = (await task.locator('.item-text').textContent())!
     await task.scrollIntoViewIfNeeded()
     const from = await centre(task.locator('.item-text'))
@@ -197,6 +245,8 @@ test.describe('with a finger', () => {
     await page.waitForTimeout(600)
     await swipe(page, head, 0, 260)
     await expect(sheet).toHaveCount(0)
+    // Nothing of it stays behind.
+    await expect(page.locator('.is-ghost')).toHaveCount(0)
   })
 })
 

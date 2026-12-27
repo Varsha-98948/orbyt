@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, GripVertical, Pencil, Plus } from 'lucide-react'
+import { ArrowDown, ArrowUp, GripVertical, LayoutPanelLeft, Palette, Pencil, Plus, Shirt, Type as TypeIcon } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { authClient, authErrorMessage, getAccessToken } from '../lib/auth'
@@ -45,7 +45,15 @@ export default function SettingsScreen() {
   return (
     <div className="screen settings">
       <header className="screen-head"><h1>Settings</h1></header>
-      <Section title="Theme" about="Kept on this device."><LookPicker /></Section>
+      <Section title="Theme" about="Kept on this device.">
+        <LookPicker />
+        <div className="row">
+          <Button icon={<Palette aria-hidden />} onClick={() => openDialog({ type: 'look', part: 'colour' })}>Colours</Button>
+          <Button icon={<TypeIcon aria-hidden />} onClick={() => openDialog({ type: 'look', part: 'type' })}>Fonts and size</Button>
+          <Button icon={<LayoutPanelLeft aria-hidden />} onClick={() => openDialog({ type: 'look', part: 'layout' })}>Bar, corners and movement</Button>
+          <Button icon={<Shirt aria-hidden />} onClick={() => openDialog({ type: 'look', part: 'saved' })}>Saved looks</Button>
+        </div>
+      </Section>
       <Modes />
       <Preferences />
       <Account />
@@ -203,7 +211,7 @@ function Preferences() {
       </Field>
       <Problem message={error} />
       <div className="row">
-        <Button onClick={() => openDialog({ type: 'sidebar' })}>Customise sidebar</Button>
+        <Button onClick={() => openDialog({ type: 'sidebar' })}>Change what’s in the bar</Button>
         <Button onClick={() => void resetHome()}>Reset {settings.active_mode} home</Button>
         {settings.can_undo && <Button variant="ghost" onClick={() => void actions.undoInterface()}>Undo last reset</Button>}
       </div>

@@ -2,13 +2,17 @@
 
 One workspace for notes, tasks, deadlines and routines, split into modes you make yourself, such as College or Office, that each keep their own pages, home screen and colour.
 
-- **Pages** made of blocks, with links between pages, history, a map and a trash
-- **Home** for each mode, with tasks, deadlines and pages, arranged the way you like
+- **Pages** made of blocks: text, headings, lists, tasks, toggles, quotes, callouts, code, tables and dividers. With formatting, undo and redo, links between pages, history, a map and a trash
+- **Home** is a dashboard for each mode: your day, tasks, deadlines, pages, notes, links, countdowns and more, in tiles you move, stretch and colour
+- **A calendar** on the home screen with your deadlines and the holidays of more than 60 countries. It needs no setup
 - **Search and commands** from anywhere with Ctrl+K (⌘K on a Mac)
-- **Automations** that run when you ask or on a schedule
-- **Sharing**: a page with people by email address, to read or to edit, or with anyone through a private link
-- **Study with ChatGPT**: a notepad that stays on top of ChatGPT and puts the answers you paste into your page
-- **Themes**: six, each dark and light
+- **Automations** that run when you ask, on a schedule, or when another website calls
+- **Connections** to Discord, Slack, Zapier, Make, IFTTT, n8n or any webhook, and a calendar address for deadlines
+- **Sharing**: a page or a whole mode with people by email address, to read or to edit, or a page with anyone through a private link. **Shared** gathers everything that more than one person can open
+- **Notifications** when someone shares, opens or edits a page, when something is due, and when an automation fails
+- **Study with ChatGPT**: a small notepad stays on top of ChatGPT. Copied answers go into your page with their headings, tables, formulas and code
+- **The look**: six quiet themes and eight worlds, each dark and light, with your own colours, fonts, corners and sizes on top. Save a look, or send it to a friend as a code
+- **Help**: a tour, a searchable guide and a list of shortcuts, one press of `?` away
 
 ## Run it
 

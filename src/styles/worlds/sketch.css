@@ -1,0 +1,52 @@
+/* Sketchbook. A ringed notebook on brown card. In the dark, chalk on a blackboard. */
+[data-look='sketch'] {
+  --font: 'Patrick Hand', 'Comic Sans MS', system-ui, cursive; --display: 'Caveat Variable', 'Patrick Hand', cursive; --display-weight: 700; --display-spacing: -0.01em;
+  --text-xs: 0.875rem; --text-sm: 0.9688rem; --text-base: 1.0938rem; --text-lg: 1.1875rem; --text-2xl: 3.75rem; --text-3xl: 3.75rem;
+  --radius-s: 9px 6px 10px 5px / 6px 10px 5px 9px; --radius: 14px 9px 16px 8px / 9px 15px 8px 14px; --radius-l: 20px 14px 24px 12px / 14px 22px 12px 20px; --radius-xl: 18px 26px 16px 24px / 24px 16px 26px 18px; --pill: 22px 17px 24px 16px / 17px 23px 16px 22px;
+}
+[data-look='sketch'][data-theme='light'] {
+  --w-bg: #fffdf5; --w-surface: #fffdf5; --w-raised: #fffef9; --w-sunken: #f6f1e0; --w-well: #ffffff; --w-text: #2a2e3a; --w-muted: #5f6573; --w-edge: #4a5060;
+  --w-solid: #2a2e3a; --w-on-solid: #fffdf5; --w-accent: #b5301d; --w-on-accent: #ffffff;
+  --f-bg: #dcbe93; --f-surface: #e8d0aa; --f-raised: #fffdf5; --f-text: #33230f; --f-muted: #553c1b; --f-accent: #86210f;
+  --c1: #4b3416; --c2: #b5301d; --c3: #c9a878; --rule: #7fb0d855; --margin: #e26d5c66; --marker: #ffe45c;
+}
+[data-look='sketch'][data-theme='dark'] {
+  --w-bg: #22332d; --w-surface: #293d36; --w-raised: #314840; --w-sunken: #1c2b26; --w-well: #182520; --w-text: #f5f7ee; --w-muted: #b9c8be; --w-edge: #8ba296;
+  --w-solid: #ffe38a; --w-on-solid: #2a2205; --w-accent: #ffb9ad; --w-on-accent: #3a130c;
+  --f-bg: #18241f; --f-surface: #22332d; --f-raised: #314840; --f-text: #f5f7ee; --f-muted: #b9c8be; --f-accent: #ffe38a;
+  --c1: #dfe8e0; --c2: #ffb9ad; --c3: #22332d; --rule: #ffffff12; --margin: #ffb9ad3d; --marker: #ffe38a40;
+}
+:root[data-look='sketch'] { --gap: 0.875rem; --sidebar: 16.5rem; --shadow: 0 0 0 2px var(--w-edge), 4px 8px 22px -4px #00000059; }
+/* The rules move with the writing, and the rings hold the left edge. */
+:root[data-look='sketch'] .lit { border: 2px solid var(--w-edge); border-radius: 6px 26px 16px 8px / 8px 16px 26px 6px; box-shadow: 3px 3px 0 var(--w-bg), 5px 5px 0 var(--w-edge), 0 22px 40px -20px #0000008c; background: radial-gradient(circle at 1.25rem 2rem, var(--f-bg) 0 0.375rem, var(--w-edge) 0.4rem 0.46rem, transparent 0.5rem) 0 0 / 2.75rem 4rem repeat-y local, linear-gradient(90deg, transparent 2.75rem, var(--margin) 2.75rem calc(2.75rem + 2px), transparent 0) local, repeating-linear-gradient(transparent 0 1.9375rem, var(--rule) 1.9375rem 2rem) local, var(--bg); }
+/* Writing starts to the right of the margin. */
+@media (max-width: 48rem) { :root[data-look='sketch'] .lit { background: repeating-linear-gradient(transparent 0 1.9375rem, var(--rule) 1.9375rem 2rem) local, var(--bg); } }
+@media (min-width: 48.01rem) { :root[data-look='sketch'] .screen { padding-left: 5rem; } :root[data-look='sketch'] .page { padding-left: 6rem; } }
+:root[data-look='sketch'] .page-panel { background: var(--w-raised); }
+/* Written on the card itself. */
+:root[data-look='sketch'] .sidebar :is(.mode-switch, .search-button) { background: var(--f-raised); box-shadow: none; border: 2px solid var(--w-edge); color: var(--w-text); }
+:root[data-look='sketch'] .sidebar .mode-switch :is(span:not(.mode-badge, .count, .count *), b), :root[data-look='sketch'] .search-button { color: var(--w-muted); }
+:root[data-look='sketch'] .sidebar .mode-switch input:checked + span b { color: var(--w-text); }
+:root[data-look='sketch'] .mode-switch { rotate: -0.7deg; }
+:root[data-look='sketch'] .search-button { rotate: 0.5deg; }
+/* A pass of the highlighter. */
+:root[data-look='sketch'] :is(.nav, .mode-switch, .mode-picker, .segments) .glide { background: var(--marker); box-shadow: none; border-radius: 40% 12% 30% 14% / 14% 30% 12% 40%; rotate: -1deg; }
+:root[data-look='sketch'][data-theme='light'] .nav-item[aria-current], :root[data-look='sketch'][data-theme='light'] .nav-item[aria-current] svg { color: #2a1c06; }
+:root[data-look='sketch'] :is(.btn-primary, .btn-secondary, .btn-danger, .input, .recipe, .customize ol > li, .map, .segments, .mode-picker, .chip, .mode-card) { border: 2px solid var(--w-edge); box-shadow: none; }
+:root[data-look='sketch'] .btn-secondary { background: var(--w-raised); color: var(--w-text); }
+:root[data-look='sketch'] .btn:hover:not(:disabled) { rotate: -1deg; }
+:root[data-look='sketch'] .recipe:nth-child(odd) { rotate: -0.35deg; }
+:root[data-look='sketch'] .recipe:nth-child(even) { rotate: 0.3deg; }
+:root[data-look='sketch'] .recipe { background: var(--w-raised); box-shadow: 3px 3px 0 var(--line); }
+:root[data-look='sketch'] .check { border-radius: var(--radius-s); border-width: 2px; background: none; }
+:root[data-look='sketch'] .check:checked { background: none; border-color: var(--line-strong); }
+/* A tick that goes over the edge of the box. */
+:root[data-look='sketch'] .check::before { width: 1.5rem; height: 1.375rem; margin: -0.5rem -0.75rem 0 0; background: var(--accent); clip-path: polygon(6% 55%, 14% 48%, 36% 78%, 92% 4%, 100% 9%, 39% 98%, 32% 97%); }
+:root[data-look='sketch'] .tile-head { border: 0; }
+:root[data-look='sketch'] .tile-head h2, :root[data-look='sketch'] :is(.templates, .insights) h2 { font-family: var(--display); font-size: 1.875rem; font-weight: 700; line-height: 1; text-decoration: underline wavy var(--accent) 1.5px; text-underline-offset: 0.3em; }
+:root[data-look='sketch'] .dialog-head h2 { font-size: 2.25rem; }
+:root[data-look='sketch'] :is(.editor, .page-view) { font-size: 1.25rem; line-height: 1.6; }
+:root[data-look='sketch'] .today-day { font-size: clamp(4rem, 7vw, 6rem); }
+:root[data-look='sketch'] .tile { border: 2px solid var(--w-edge); border-radius: 6px 26px 16px 8px / 8px 16px 26px 6px; box-shadow: 3px 4px 0 var(--w-edge); }
+:root[data-look='sketch'] .tile:nth-child(3n + 2) { border-radius: 22px 8px 10px 24px / 10px 22px 8px 18px; rotate: 0.35deg; }
+:root[data-look='sketch'] .tile:nth-child(3n) { border-radius: 10px 14px 28px 8px / 24px 8px 14px 12px; rotate: -0.3deg; }

@@ -72,7 +72,9 @@ describe('sharing with people', () => {
     expect((await invite('Reader@Example.com', 'view')).body.people).toMatchObject([{ email: 'reader@example.com', role: 'view' }]);
     const { shared, pages } = (await reader.api('GET', '/bootstrap')).body;
     expect(shared).toMatchObject([{ id: page.id, title: 'Biology notes', role: 'view', owner_name: 'Owner Name' }]);
-    expect(Object.keys(shared[0]).sort()).toEqual(['content', 'created_at', 'icon', 'id', 'owner_name', 'role', 'title', 'updated_at']);
+    expect(Object.keys(shared[0]).sort()).toEqual(['content', 'created_at', 'icon', 'id', 'mode_share_id', 'owner_name', 'parent_page_id', 'role', 'shared_at', 'title', 'unopened', 'updated_at']);
+    // How the owner files a single page is not shown.
+    expect(shared[0]).toMatchObject({ mode_share_id: null, parent_page_id: null });
     expect(pages.some((p) => p.id === page.id)).toBe(false);
     expect((await reader.api('GET', `/pages/${page.id}/blocks`)).body.blocks[0].content).toBe('Cells');
     expect((await save(reader, 'x')).status).toBe(403);

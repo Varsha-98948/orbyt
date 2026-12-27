@@ -4,7 +4,7 @@ import { useDocument, useLiveSync } from '../editor/useDocument'
 import type { Page } from '../lib/types'
 import { useStore } from '../state/feedback'
 import { panelStore } from '../state/ui'
-import { actions, workspaceStore } from '../state/workspace'
+import { actions, useWorkspace, workspaceStore } from '../state/workspace'
 import { IconButton } from '../ui/Button'
 import { ModeTag } from '../ui/Mode'
 import { PageBody } from './PageBody'
@@ -19,7 +19,8 @@ export default function PageScreen({ page }: { page: Page }) {
   useEffect(() => {
     if (workspaceStore.get().settings.active_mode !== page.mode) void actions.setMode(page.mode)
   }, [page.id, page.mode])
-  useLiveSync(doc, page.shared === true)
+  const friends = useWorkspace().modes.find((m) => m.name === page.mode)?.shared
+  useLiveSync(doc, page.shared === true || friends === true)
   const change = (changes: Parameters<typeof actions.updatePage>[1]) => actions.updatePage(page.id, changes)
   return (
     <div className={`page-layout${panel ? ' has-panel' : ''}`}>

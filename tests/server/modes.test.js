@@ -40,13 +40,13 @@ describe('making modes', () => {
     expect(names(await user.api('POST', '/modes', { ...college, name: 'कॉलेज' }))).toEqual(['Personal', 'My Office', 'कॉलेज']);
     expect(names(await user.api('PUT', '/modes', { order: ['कॉलेज', 'Personal', 'My Office'] }))).toEqual(['कॉलेज', 'Personal', 'My Office']);
     const styled = await user.api('PATCH', `/modes/${encodeURIComponent('कॉलेज')}`, { tone: 'violet' });
-    expect(styled.body.modes[0]).toEqual({ name: 'कॉलेज', tone: 'violet', symbol: 'star' });
-    expect((await user.api('PATCH', '/modes/Personal', { tone: 'silver', symbol: 'comet' })).body.modes[1]).toEqual({ name: 'Personal', tone: 'silver', symbol: 'comet' });
+    expect(styled.body.modes[0]).toEqual({ name: 'कॉलेज', tone: 'violet', symbol: 'star', shared: false });
+    expect((await user.api('PATCH', '/modes/Personal', { tone: 'silver', symbol: 'comet' })).body.modes[1]).toEqual({ name: 'Personal', tone: 'silver', symbol: 'comet', shared: false });
   });
 
   it.each([
     [{ ...college, name: '' }], [{ ...college, name: 'All' }], [{ ...college, name: 'x'.repeat(25) }], [{ ...college, name: '"quote"' }], [{ ...college, name: 'a\\b' }], [{ ...college, name: 'a/b' }],
-    [{ ...college, name: 5 }], [{ ...college, tone: 'url(x)' }], [{ ...college, symbol: 'nope' }], [{ ...college, name: 'personal' }],
+    [{ ...college, name: 5 }], [{ ...college, tone: 'url(x)' }], [{ ...college, symbol: 'nope' }], [{ ...college, symbol: '🎓🎓' }], [{ ...college, tone: '#12345' }], [{ ...college, tone: '#12345678' }], [{ ...college, name: 'personal' }],
   ])('refuses %j', async (body) => {
     const user = await h.signUp({ modes: false });
     expect((await user.api('POST', '/modes', body)).status).toBe(400);

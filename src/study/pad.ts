@@ -5,21 +5,24 @@ export interface Pad { pageId: string; view: Window; floating: boolean }
 export const padStore = createStore<Pad | null>(null)
 
 interface PictureInPicture { requestWindow: (options: { width: number; height: number }) => Promise<Window> }
+/** What was asked last, so that the notepad can show it. `at` tells two equal questions apart. */
+export const askedStore = createStore<{ question: string; about: string; long: boolean; at: number } | null>(null)
+
 const pip = () => (window as unknown as { documentPictureInPicture?: PictureInPicture }).documentPictureInPicture
 
-export const chatUrl = (question = '') => `https://chatgpt.com/${question.trim() ? `?q=${encodeURIComponent(question.trim().slice(0, 4000))}` : ''}`
-
-/** ChatGPT doesn’t allow other sites to show it inside them, so it gets its own window. */
-export const askAbout = (text: string) => void window.open(chatUrl(`Explain this to me as if I were studying it: ${text}`), '_blank', 'noopener,noreferrer')
+/** Whether this browser can keep a window on top of the others. */
+export const floats = () => Boolean(pip())
 
 /** Must be called from a click or a key press; browsers open windows for nothing less. */
 export async function openPad(pageId: string) {
   const open = padStore.get()
+  // What was asked before belongs to another sitting.
+  if (!open || open.view.closed || open.pageId !== pageId) askedStore.set(null)
   if (open && !open.view.closed) {
     padStore.set({ ...open, pageId })
     return open.view.focus()
   }
-  const size = { width: 380, height: 640 }
+  const size = { width: 330, height: 440 }
   let view: Window | null = null
   let floating = true
   try {
@@ -47,7 +50,7 @@ function dress(view: Window) {
   to.lang = from.lang
   view.document.body.replaceChildren()
   const copyLook = () => {
-    for (const name of ['data-theme', 'data-look', 'data-tone']) {
+    for (const name of ['data-theme', 'data-look', 'data-tone', 'data-motion', 'data-own-colours', 'style']) {
       const value = from.getAttribute(name)
       if (value === null) to.removeAttribute(name)
       else to.setAttribute(name, value)

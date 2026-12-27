@@ -6,9 +6,13 @@ import { nextOccurrence, parseSchedule } from '../lib/schedule.js';
 import { blocks as validBlocks, icon, isPlainObject, mode, oneOf, optionalText, text } from '../lib/validate.js';
 import { modeOrHome } from './modes.js';
 import { createPage, editBlocks } from './pages.js';
+import { deliver } from './connections.js';
+import { notify } from './notifications.js';
+import { DeliveryError, TemporaryError } from '../lib/outbound.js';
 
 export const EXTERNAL_TOOLS = ['tool:github', 'tool:neon-console', 'tool:google-calendar', 'tool:documentation'];
-export const MAX_SCHEDULED_RECIPES = 20;
+/** For each way of starting without a person. */
+export const MAX_UNATTENDED_RECIPES = 20;
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAYS_MS = [60_000, 5 * 60_000];
 /** A run that has not reported progress for this long was interrupted. */
@@ -23,8 +27,17 @@ function stepId(runId, index) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-const fillTokens = (value, today) =>
-  value.replace(/\{\{\s*(date|weekday)\s*\}\}/gi, (_, name) => (name.toLowerCase() === 'date' ? today : WEEKDAYS[weekdayOf(today)]));
+/** Puts today's date, the weekday, and whatever another website sent into a step's text. */
+const fillTokens = (c, value) =>
+  value.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (whole, raw) => {
+    const name = raw.toLowerCase();
+    if (name === 'date') return c.today;
+    if (name === 'weekday') return WEEKDAYS[weekdayOf(c.today)];
+    // A recipe that waits for a call has nothing to fill in when it is run by hand.
+    if (!c.input) return c.recipe.trigger_type === 'webhook' ? '' : whole;
+    return Object.hasOwn(c.input, name) ? String(c.input[name]) : '';
+  });
+const oneLine = (value, max, fallback) => value.replace(/\s+/g, ' ').trim().slice(0, max) || fallback;
 
 /** Where a step puts what it makes. */
 const targetMode = async (c, p) => (p.mode && p.mode !== c.recipe.mode ? await modeOrHome(c.db, c.userId, p.mode) : c.recipe.mode);
@@ -34,6 +47,9 @@ export const modesIn = (recipe) => [
   recipe.mode, ...recipe.actions.flatMap((a) => [a.params.mode, a.params.target_mode]),
   ...recipe.conditions.filter((c) => c.field === 'mode').map((c) => c.value),
 ];
+
+/** Every website a recipe sends to. */
+export const connectionsIn = (recipe) => [...new Set(recipe.actions.filter((a) => a.action_id === 'web:send').map((a) => a.params.connection_id))];
 
 /** Turns "today", "+7d" and similar into a date in the user's time zone. */
 export function resolveDueDate(value, today) {
@@ -61,14 +77,14 @@ const ACTIONS = {
       ...(p.parent_page_id ? { parent_page_id: requireId(p.parent_page_id, 'Parent page') } : {}),
     }),
     async run(c, p) {
-      const lines = fillTokens(p.initial_content || '', c.today).split(/\n/);
+      const lines = fillTokens(c, p.initial_content || '').split(/\r?\n/);
       let parentId = p.parent_page_id ?? null;
       if (parentId) {
         const found = await c.db.query('SELECT 1 FROM public.workspace_pages WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL', [parentId, c.userId]);
         if (!found.length) parentId = null;
       }
       const page = await createPage(c.db, {
-        userId: c.userId, id: c.stepId, title: fillTokens(p.title, c.today).slice(0, 200), icon: icon(p.icon),
+        userId: c.userId, id: c.stepId, title: oneLine(fillTokens(c, p.title), 200, 'Untitled'), icon: icon(p.icon),
         mode: await targetMode(c, p), parentId,
         blocks: validBlocks(lines.map((content) => ({ type: 'paragraph', content }))),
       });
@@ -98,7 +114,7 @@ const ACTIONS = {
     async run(c, p) {
       const due = resolveDueDate(p.due_date, c.today);
       if (!due) throw new StepError('The due date is not valid.');
-      const title = fillTokens(p.title, c.today).slice(0, 200);
+      const title = oneLine(fillTokens(c, p.title), 200, 'Untitled');
       const target = await targetMode(c, p);
       await c.db.query(
         `INSERT INTO public.workspace_deadlines (id, workspace_id, user_id, title, due_date, mode, status)
@@ -112,13 +128,36 @@ const ACTIONS = {
     label: 'Add task to page',
     check: (p) => ({ page_id: requireId(p.page_id, 'Page'), content: text(p.content, 'Task', 500) }),
     async run(c, p) {
-      const content = fillTokens(p.content, c.today);
+      const content = oneLine(fillTokens(c, p.content), 500, 'New task');
       await editBlocks(c.db, c.userId, p.page_id, (list) =>
         list.some((b) => b.id === c.stepId)
           ? null
           : [...list, { id: c.stepId, type: 'checklist', content, properties: { checked: false } }]
       );
       return { message: `Added task “${content}”`, blockId: c.stepId, pageId: p.page_id };
+    },
+  },
+  'page:append': {
+    label: 'Add text to page',
+    check: (p) => ({ page_id: requireId(p.page_id, 'Page'), content: text(p.content, 'Text', 5000) }),
+    async run(c, p) {
+      const lines = fillTokens(c, p.content).split(/\r?\n/).slice(0, 200);
+      await editBlocks(c.db, c.userId, p.page_id, (list) =>
+        list.some((b) => b.id === c.stepId)
+          ? null
+          : [...list, ...lines.map((content, i) => ({ id: i ? null : c.stepId, type: 'paragraph', content, properties: {} }))]
+      );
+      return { message: `Added ${lines.length === 1 ? 'a line' : `${lines.length} lines`} to a page`, blockId: c.stepId, pageId: p.page_id };
+    },
+  },
+  'web:send': {
+    label: 'Send to a website',
+    check: (p) => ({ connection_id: requireId(p.connection_id, 'Connection'), message: text(p.message, 'Message', 2000) }),
+    async run(c, p) {
+      const target = await deliver(c.db, c.send, c.userId, p.connection_id, {
+        text: fillTokens(c, p.message).slice(0, 4000) || '(empty)', recipe: c.recipe.name, mode: c.recipe.mode, date: c.today,
+      });
+      return { message: `Sent a message to ${target.name}` };
     },
   },
   'task:toggle-status': {
@@ -182,7 +221,7 @@ function checkConditions(raw) {
 
 /** Validates a complete recipe definition. The same rules apply when creating and when editing. */
 export function validateRecipe(raw) {
-  const trigger = oneOf(raw.trigger_type ?? 'manual', ['manual', 'scheduled'], 'Trigger');
+  const trigger = oneOf(raw.trigger_type ?? 'manual', ['manual', 'scheduled', 'webhook'], 'Trigger');
   const steps = raw.actions;
   if (!Array.isArray(steps) || !steps.length) throw badRequest('Add at least one step.');
   if (steps.length > 10) throw badRequest('A recipe can have up to 10 steps.');
@@ -190,8 +229,8 @@ export function validateRecipe(raw) {
     const id = isPlainObject(s) ? s.action_id ?? s.id : null;
     const action = Object.hasOwn(ACTIONS, id ?? '') ? ACTIONS[id] : null;
     if (!action) throw badRequest(`Step ${i + 1}: this action is not available.`);
-    if (trigger === 'scheduled' && action.manualOnly) {
-      throw badRequest(`Step ${i + 1}: “${action.label}” needs your browser, so it cannot run on a schedule.`);
+    if (trigger !== 'manual' && action.manualOnly) {
+      throw badRequest(`Step ${i + 1}: “${action.label}” needs your browser, so it cannot run on its own.`);
     }
     try {
       const params = action.check(isPlainObject(s.params) ? s.params : {});
@@ -247,12 +286,12 @@ async function unmetCondition(db, recipe, today) {
   return null;
 }
 
-/** Marks runs that stopped reporting progress as failed. Scheduled ones are queued to resume. */
+/** Marks runs that stopped reporting progress as failed. Those nobody is waiting for are queued to resume. */
 export const recoverStaleRuns = (db, recipeId = null) =>
   db.query(
     `UPDATE public.workspace_recipe_runs
      SET status = 'failed', finished_at = NOW(), error_message = 'Interrupted before it finished.',
-         retry_at = CASE WHEN trigger_type = 'scheduled' AND attempt < ${MAX_ATTEMPTS} THEN NOW() END
+         retry_at = CASE WHEN trigger_type <> 'manual' AND attempt < ${MAX_ATTEMPTS} THEN NOW() END
      WHERE status = 'running' AND COALESCE(heartbeat_at, started_at) < NOW() - ${STALE_RUN}
        AND ($1::uuid IS NULL OR recipe_id = $1::uuid)
      RETURNING id`,
@@ -276,12 +315,12 @@ export async function startManualRun(db, recipe) {
  * steps that already succeeded.
  *
  * @param {import('../lib/db.js').Db} db
- * @param {{ run: any, recipe: any, timezone: string, now?: () => Date }} input
+ * @param {{ run: any, recipe: any, timezone: string, now?: () => Date, send?: (url: string, body: object) => Promise<void> }} input
  */
-export async function executeRun(db, { run, recipe, timezone, now = () => new Date() }) {
+export async function executeRun(db, { run, recipe, timezone, now = () => new Date(), send }) {
   const startedAt = now().getTime();
   const today = todayIn(timezone, now());
-  const scheduled = run.trigger_type === 'scheduled';
+  const unattended = run.trigger_type !== 'manual';
   const done = (Array.isArray(run.step_results) ? run.step_results : []).filter((s) => s.status !== 'failed');
   const results = [...done];
 
@@ -293,6 +332,10 @@ export async function executeRun(db, { run, recipe, timezone, now = () => new Da
        WHERE id = $1 RETURNING *`,
       [run.id, status, message, JSON.stringify(results), Math.max(0, now().getTime() - startedAt), retryAt]
     );
+    // Nobody was watching, so say it. Once a day is enough for a recipe that keeps failing.
+    if (status === 'failed' && !retryAt && unattended) {
+      await notify(db, recipe.user_id, 'run_failed', { recipe_id: recipe.id, name: recipe.name, message }, `failed:${recipe.id}:${today}`);
+    }
     return row;
   };
 
@@ -311,26 +354,28 @@ export async function executeRun(db, { run, recipe, timezone, now = () => new Da
     try {
       const action = Object.hasOwn(ACTIONS, id ?? '') ? ACTIONS[id] : null;
       if (!action) throw new StepError('This action is no longer available.');
-      if (scheduled && action.manualOnly) {
+      if (unattended && action.manualOnly) {
         record({ status: 'skipped', message: 'Skipped: this step needs your browser.' });
       } else {
         const params = isPlainObject(step.params) ? step.params : {};
-        const result = await action.run({ db, userId: recipe.user_id, recipe, today, stepId: stepId(run.id, i) }, params);
+        const result = await action.run({ db, send, userId: recipe.user_id, recipe, today, input: run.input, stepId: stepId(run.id, i) }, params);
         record({ status: 'success', result });
       }
     } catch (err) {
-      const transient = err instanceof DatabaseUnavailableError;
-      if (transient && scheduled) {
+      const away = err instanceof TemporaryError;
+      const transient = err instanceof DatabaseUnavailableError || away;
+      if (transient && unattended) {
         const canRetry = run.attempt < MAX_ATTEMPTS;
-        record({ status: 'failed', error: 'Orbyt was temporarily unavailable.' });
+        const what = away ? err.message : 'Orbyt was temporarily unavailable.';
+        record({ status: 'failed', error: what });
         return finish(
           'failed',
-          canRetry ? 'Temporarily unavailable. Orbyt will try again.' : 'Temporarily unavailable. Orbyt stopped trying.',
+          `${what} ${canRetry ? 'Orbyt will try again.' : 'Orbyt stopped trying.'}`,
           canRetry ? new Date(now().getTime() + RETRY_DELAYS_MS[run.attempt - 1]).toISOString() : null
         );
       }
-      if (transient) throw err;
-      const message = err instanceof StepError || err instanceof HttpError ? err.message : 'This step could not be completed.';
+      if (transient && !away) throw err;
+      const message = away || err instanceof StepError || err instanceof HttpError || err instanceof DeliveryError ? err.message : 'This step could not be completed.';
       record({ status: 'failed', error: message });
       failure ??= `Step ${i + 1} failed: ${message}`;
       if (!step?.continue_on_error && recipe.failure_policy !== 'continue') break;

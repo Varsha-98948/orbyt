@@ -263,3 +263,35 @@ describe('when the page changed somewhere else', () => {
     expect(stored()).toBe('newer')
   })
 })
+
+describe('undo and redo', () => {
+  const now = () => doc.getState().blocks.map((b) => b.content).join('|')
+  const letters = (text: string) => { for (let i = 1; i <= text.length; i++) doc.edit([{ ...doc.getState().blocks[0], content: text.slice(0, i) }], { typingIn: 'a' }) }
+  it('takes back a run of typing in one step, saves the result, and can bring it back', async () => {
+    letters('hello')
+    expect(doc.getState()).toMatchObject({ canUndo: true, canRedo: false })
+    doc.undo()
+    expect(now()).toBe('original')
+    expect(doc.getState()).toMatchObject({ canUndo: false, canRedo: true })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(stored()).toBe('original')
+    doc.redo()
+    expect(now()).toBe('hello')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(stored()).toBe('hello')
+  })
+  it('keeps separate steps apart and forgets what was undone after a new change', () => {
+    type('one'); type('two')
+    doc.undo()
+    expect(now()).toBe('one')
+    type('three')
+    expect(doc.getState().canRedo).toBe(false)
+    doc.undo(); doc.undo()
+    expect(now()).toBe('original')
+    expect(doc.undo()).toBeUndefined()
+  })
+  it('gives the cursor its place back', () => {
+    doc.edit([{ ...doc.getState().blocks[0], content: 'x' }], { focus: { id: 'b', at: 3 } })
+    expect(doc.undo()).toEqual({ id: 'b', at: 3 })
+  })
+})

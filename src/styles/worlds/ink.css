@@ -1,0 +1,46 @@
+/* Ink. A few strokes on washi, read from the right. At night, white ink on indigo. */
+[data-look='ink'] {
+  --font: 'Newsreader Variable', Georgia, serif; --display: 'Shippori Mincho', 'Newsreader Variable', serif; --display-weight: 600; --display-spacing: -0.02em;
+  --text-xs: 0.8438rem; --text-sm: 0.9375rem; --text-base: 1.0469rem; --text-lg: 1.1563rem; --text-2xl: 2.875rem; --text-3xl: 3rem; --radius-s: 2px; --radius: 2px; --radius-l: 3px; --radius-xl: 3px; --pill: 2px;
+}
+[data-look='ink'][data-theme='light'] {
+  --w-bg: #fbf7ee; --w-surface: #fffdf7; --w-raised: #fffdf7; --w-sunken: #f2ebdc; --w-well: #fffdf7; --w-text: #1d1b18; --w-muted: #625a4e; --w-edge: #8a8171;
+  --w-solid: #b1261d; --w-on-solid: #fff6ea; --w-accent: #a3221a; --w-on-accent: #fff6ea;
+  --f-bg: #eee6d5; --f-surface: #f6f0e3; --f-raised: #fffdf7; --f-text: #1d1b18; --f-muted: #5a5246; --f-accent: #98200f;
+  --c1: #1d1b18; --c2: #b1261d; --c3: #9a8f7c;
+}
+[data-look='ink'][data-theme='dark'] {
+  --w-bg: #141a24; --w-surface: #1c2430; --w-raised: #242d3b; --w-sunken: #10151e; --w-well: #0c1017; --w-text: #efe9dc; --w-muted: #aba596; --w-edge: #7a7568;
+  --w-solid: #c93a26; --w-on-solid: #ffffff; --w-accent: #ff9280; --w-on-accent: #300b05;
+  --f-bg: #0c111a; --f-surface: #161d28; --f-raised: #242d3b; --f-text: #efe9dc; --f-muted: #b0aa9b; --f-accent: #ff9280;
+  --c1: #cfd8e6; --c2: #d8452f; --c3: #46566e;
+}
+:root[data-look='ink'] { --sidebar: 15.5rem; --shadow: 0 0 0 1px var(--w-edge), 0 26px 60px -22px #000000b3; --rise: cubic-bezier(0.16, 1, 0.3, 1); --travel: 700ms; }
+:root[data-look='ink'] .sidebar { background: var(--f-surface); }
+:root[data-look='ink'] .drawer { background: var(--f-surface); }
+:root[data-look='ink'] .lit { border: 0; border-top: 1px solid var(--w-edge); border-radius: 0; }
+/* The seal. */
+:root[data-look='ink'] .brand .mark { width: 2rem; height: 2rem; padding: 0.3125rem; background: var(--w-solid); color: #fff6ea; border-radius: 5px 3px 6px 3px; }
+:root[data-look='ink'] :is(.btn-secondary, .input, .segments, .mode-picker) { background-color: transparent; }
+:root[data-look='ink'] .btn-secondary { box-shadow: inset 0 0 0 1px var(--line-strong); }
+:root[data-look='ink'] .topbar .btn-secondary { background: var(--f-surface); }
+:root[data-look='ink'] .input { border-width: 0 0 1px; border-radius: 0; padding-inline: 0.25rem; }
+:root[data-look='ink'] select.input { background-color: transparent; }
+:root[data-look='ink'] .field-floating > label { left: 0.25rem; }
+:root[data-look='ink'] .input:focus-visible { box-shadow: 0 1px 0 var(--accent); }
+:root[data-look='ink'] :is(.mode-switch, .search-button) { background: none; box-shadow: none; }
+:root[data-look='ink'] .search-button { border-bottom: 1px solid var(--line-strong); }
+/* One stroke of the brush, dry at the end. */
+:root[data-look='ink'] :is(.nav, .mode-switch, .mode-picker, .segments, .nav-tabs) .glide { border-radius: 0; box-shadow: none; background: linear-gradient(90deg, var(--w-solid), color-mix(in oklab, var(--w-solid) 70%, transparent) 70%, transparent) 0 100% / 100% 2px no-repeat; }
+:root[data-look='ink'] .nav-item[aria-current] { font-style: normal; font-weight: 650; }
+:root[data-look='ink'] :is(.recipe, .customize ol > li, .map) { background-color: transparent; box-shadow: none; border-top: 1px solid var(--line-strong); }
+:root[data-look='ink'] .recipe { padding-inline: 0; }
+:root[data-look='ink'] .tile-head { border-bottom-color: var(--line-strong); }
+:root[data-look='ink'] .tile-head h2, :root[data-look='ink'] :is(.templates, .insights) h2 { font-family: var(--display); font-size: 1.375rem; }
+:root[data-look='ink'] .check { border-radius: 1px; }
+:root[data-look='ink'] :is(.item > .check, .block .check):checked { background: none; border-color: transparent; }
+/* A finished thing is crossed with one red stroke. */
+:root[data-look='ink'] :is(.item > .check, .block .check)::before { width: 1.375rem; height: 1.25rem; background: var(--accent); clip-path: polygon(0 52%, 9% 44%, 34% 72%, 90% 6%, 100% 0, 96% 12%, 40% 96%, 30% 98%); }
+:root[data-look='ink'] :is(.editor, .page-view) { font-size: 1.1875rem; }
+:root[data-look='ink'] .today-date { font-family: var(--font); font-style: normal; }
+:root[data-look='ink'] .tile { border-radius: 2px; border-color: var(--w-edge); }

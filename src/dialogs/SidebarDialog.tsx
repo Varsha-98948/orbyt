@@ -30,7 +30,7 @@ export default function SidebarDialog({ onClose }: { onClose: () => void }) {
   }
   return (
     <Dialog
-      title="Customise sidebar" description="Choose what is shown, in which order and under what name. This applies in every mode." onClose={onClose} onSubmit={() => void save()}
+      title="What’s in the bar" description="Choose what is shown, in which order and under what name. It is the same in every mode." onClose={onClose} onSubmit={() => void save()}
       footer={
         <>
           <Button variant="ghost" className="push" onClick={() => { onClose(); void actions.resetInterface('sidebar') }}>Reset</Button>

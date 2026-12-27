@@ -1,7 +1,8 @@
 import { X } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from 'react'
 import { IconButton } from './Button'
-import { still, useSheetDrag } from './motion'
+import { still } from './motion'
+import { useSheet } from './sheet'
 
 interface DialogProps {
   title: string
@@ -29,12 +30,10 @@ interface DialogProps {
 export function Dialog({ title, description, onClose, children, footer, onSubmit, wide, className = '', lightDismiss, hideHeader, required, growFrom }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  const pull = useSheetDrag(ref, onClose, !required)
+  const pull = useSheet(ref, onClose, { enabled: !required, grows: Boolean(growFrom) })
 
-  // A layout effect, because it has to close before it leaves the page for focus to be returned.
   useLayoutEffect(() => {
     const dialog = ref.current!
-    if (!dialog.open) dialog.showModal()
     dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus()
     const source = growFrom && [...document.querySelectorAll(growFrom)].map((el) => el.getBoundingClientRect()).find((r) => r.width)
     if (source && !still()) {
@@ -44,7 +43,6 @@ export function Dialog({ title, description, onClose, children, footer, onSubmit
         { duration: 380, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
       )
     }
-    return () => dialog.close()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const content = (
@@ -63,7 +61,7 @@ export function Dialog({ title, description, onClose, children, footer, onSubmit
   return (
     <dialog
       ref={ref}
-      className={`dialog ${wide ? 'dialog-wide' : ''} ${growFrom ? 'dialog-grows' : ''} ${className}`}
+      className={`dialog ${wide ? 'dialog-wide' : ''} ${growFrom ? 'dialog-grows' : 'dialog-sheet'} ${className}`}
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault()

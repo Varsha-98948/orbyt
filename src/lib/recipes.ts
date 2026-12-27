@@ -3,11 +3,13 @@ import type { ActionId, Mode, Page, Deadline, Recipe, RecipeCondition, RecipeSte
 
 export const ACTION_LABELS: Record<ActionId, string> = {
   'page:create': 'Create a page',
+  'page:append': 'Add text to a page',
   'task:add-checklist-item': 'Add a task to a page',
   'task:create-deadline': 'Create a deadline',
   'task:toggle-status': 'Update a deadline',
   'page:pin': 'Pin a page',
   'mode:switch': 'Switch mode',
+  'web:send': 'Send to a website',
   'tool:open': 'Open a website',
 }
 
@@ -32,7 +34,7 @@ export function describeDays(days: string[] = []) {
 export const formatTime = (time = '09:00') => new Date(`2000-01-01T${time}:00`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 
 export const describeTrigger = (r: Pick<Recipe, 'trigger_type' | 'trigger_config'>) =>
-  r.trigger_type === 'scheduled' ? `${describeDays(r.trigger_config.days)} at ${formatTime(r.trigger_config.schedule_time)}` : 'When you run it'
+  r.trigger_type === 'scheduled' ? `${describeDays(r.trigger_config.days)} at ${formatTime(r.trigger_config.schedule_time)}` : r.trigger_type === 'webhook' ? 'When another website calls it' : 'When you run it'
 
 const nameOf = <T extends { id: string; title: string }>(items: T[], id: unknown) => items.find((i) => i.id === id)?.title
 
@@ -40,6 +42,8 @@ export function describeStep(step: RecipeStep, pages: Page[], deadlines: Deadlin
   const p = step.params
   switch (step.action_id) {
     case 'page:create': return `Create page “${p.title}”`
+    case 'page:append': return `Add text to ${nameOf(pages, p.page_id) ?? 'a deleted page'}`
+    case 'web:send': return `Send “${p.message}”`
     case 'task:add-checklist-item': return `Add task “${p.content}” to ${nameOf(pages, p.page_id) ?? 'a deleted page'}`
     case 'task:create-deadline': {
       const due = DUE_OPTIONS.find(([v]) => v === (p.due_date ?? 'today'))?.[1].toLowerCase()
@@ -66,6 +70,8 @@ export function describeCondition(c: RecipeCondition): string | null {
 export const emptyStep = (action_id: ActionId, mode: Mode): RecipeStep => {
   const params: Record<ActionId, RecipeStep['params']> = {
     'page:create': { title: '', mode, icon: '📄', initial_content: '' },
+    'page:append': { page_id: '', content: '' },
+    'web:send': { connection_id: '', message: '' },
     'task:add-checklist-item': { page_id: '', content: '' },
     'task:create-deadline': { title: '', due_date: '+7d', mode },
     'task:toggle-status': { deadline_id: '', status: 'completed' },

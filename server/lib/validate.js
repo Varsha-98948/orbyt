@@ -3,7 +3,8 @@ import { isDate } from './dates.js';
 
 /** Starts with a letter or digit, and holds nothing that needs escaping where names are stored inside JSON. */
 const MODE_NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} &'’._+-]{0,23}$/u;
-export const BLOCK_TYPES = ['paragraph', 'heading', 'bulleted_list', 'numbered_list', 'checklist', 'code'];
+export const BLOCK_TYPES = ['paragraph', 'heading', 'bulleted_list', 'numbered_list', 'checklist', 'code', 'toggle', 'quote', 'callout', 'divider', 'table'];
+const MAX_INDENT = 6;
 export const LIMITS = { title: 200, blocks: 2000, blockContent: 100_000 };
 
 /** Required text: trimmed, non-empty and within the limit. */
@@ -59,15 +60,27 @@ export function icon(value, fallback = '📄') {
   return first.segment.length <= 32 ? first.segment : fallback;
 }
 
+/** Exactly one emoji, flags and keycaps included. Anything else gives null. */
+export function emoji(value) {
+  if (typeof value !== 'string' || value.length > 32) return null;
+  const [first, second] = segmenter.segment(value.trim());
+  return first && !second && /\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|\u20e3/u.test(first.segment) ? first.segment : null;
+}
+
 export const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 /** Only the block properties the editor understands. */
 export function blockProperties(type, raw) {
   const p = isPlainObject(raw) ? raw : {};
-  if (type === 'heading') return { level: [1, 2, 3].includes(p.level) ? p.level : 2 };
-  if (type === 'checklist') return { checked: p.checked === true };
-  if (type === 'code') return { language: typeof p.language === 'string' ? p.language.slice(0, 30) : 'plaintext' };
-  return {};
+  // How deep a block sits. Left out at the top level.
+  const at = Number.isInteger(p.indent) && p.indent > 0 ? { indent: Math.min(p.indent, MAX_INDENT) } : {};
+  if (type === 'heading') return { level: [1, 2, 3].includes(p.level) ? p.level : 2, ...at };
+  if (type === 'checklist') return { checked: p.checked === true, ...at };
+  if (type === 'code') return { language: typeof p.language === 'string' ? p.language.slice(0, 30) : 'plaintext', ...at };
+  if (type === 'toggle') return { open: p.open !== false, ...at };
+  if (type === 'callout') return { icon: icon(p.icon, '💡'), ...at };
+  if (type === 'table') return { header: p.header !== false, ...at };
+  return at;
 }
 
 /**

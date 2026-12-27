@@ -16,7 +16,7 @@ const visible = (settings, mode) => {
 describe('first sign-in', () => {
   it('returns a usable workspace straight away', () => {
     expect(user.boot.created).toBe(true);
-    expect(user.boot.modes).toEqual([{ name: 'Personal', tone: 'rose', symbol: 'crescent' }]);
+    expect(user.boot.modes).toEqual([{ name: 'Personal', tone: 'rose', symbol: 'crescent', shared: false }]);
     expect(user.boot.pages).toHaveLength(2);
     expect(user.boot.tasks.length).toBeGreaterThan(0);
     expect(user.boot.workspace).toMatchObject({ timezone: 'Asia/Kolkata', onboarded_at: null });
@@ -58,6 +58,23 @@ describe('customisation', () => {
     const after = (await user.api('GET', '/interface')).body.settings;
     expect(visible(after, 'Work')).toEqual(['pinned_pages']);
     expect(visible(after, 'Study')).toEqual(study);
+  });
+
+  it('keeps what a tile needs, and nothing it should not', async () => {
+    const widgets = [
+      { id: 'n', type: 'note', enabled: true, settings: { size: 2, tone: '#FF5C8A', text: 'Locker 214' } },
+      { id: 'c', type: 'countdown', enabled: true, settings: { size: 5, tone: 'url(x)', date: '2027-02-30' } },
+      { id: 'l', type: 'links', enabled: true, settings: { links: [{ title: 'Class', url: 'https://classroom.google.com/' }, { title: 'Bad', url: 'javascript:alert(1)' }] } },
+      { id: 'x', type: 'unknown', enabled: true },
+    ];
+    const res = await user.api('PUT', '/interface', { mode: 'Projects', dashboard_layout: { widgets } });
+    expect(res.status).toBe(200);
+    const kept = res.body.settings.mode_preferences.Projects.dashboard_layout.widgets;
+    expect(kept.map((w) => w.type)).toEqual(['note', 'countdown', 'links']);
+    expect(kept[0].settings).toMatchObject({ size: 2, tone: '#ff5c8a', text: 'Locker 214' });
+    expect(kept[1].settings).not.toHaveProperty('date');
+    expect(kept[1].settings.tone).toBeUndefined();
+    expect(kept[2].settings.links).toHaveLength(1);
   });
 
   it('really resets a dashboard, only in the chosen mode, and can undo', async () => {

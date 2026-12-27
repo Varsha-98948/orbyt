@@ -1,0 +1,51 @@
+/* Arcade. Four pixels to the pixel, and nothing moves in between. */
+[data-look='arcade'] {
+  --font: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace; --display: 'Pixelify Sans Variable', ui-monospace, monospace; --display-weight: 650; --display-spacing: 0;
+  --text-sm: 0.8125rem; --text-base: 0.875rem; --text-lg: 0.9688rem; --radius-s: 0px; --radius: 0px; --radius-l: 0px; --radius-xl: 0px; --pill: 0px;
+}
+[data-look='arcade'][data-theme='dark'] {
+  --w-bg: #11132e; --w-surface: #191c40; --w-raised: #222654; --w-sunken: #0b0d22; --w-well: #080a1a; --w-text: #eaf0ff; --w-muted: #a7b3de; --w-edge: #6f7dbe;
+  --w-solid: #43f08e; --w-on-solid: #04200f; --w-accent: #5be4ff; --w-on-accent: #04202a;
+  --f-bg: #0a0b1f; --f-surface: #11132e; --f-raised: #222654; --f-text: #eaf0ff; --f-muted: #a7b3de; --f-accent: #ffe14d;
+  --c1: #ff5fa2; --c2: #ffe14d; --c3: #2d3178; --c4: #43f08e; --rim: #6f7dbe;
+}
+[data-look='arcade'][data-theme='light'] {
+  --w-bg: #fffbe8; --w-surface: #ffffff; --w-raised: #ffffff; --w-sunken: #f3edcf; --w-well: #ffffff; --w-text: #1b1e3d; --w-muted: #575a7c; --w-edge: #1b1e3d;
+  --w-solid: #d3123a; --w-on-solid: #ffffff; --w-accent: #1b45c9; --w-on-accent: #ffffff;
+  --f-bg: #8fdcff; --f-surface: #fffbe8; --f-raised: #ffffff; --f-text: #14183a; --f-muted: #2d4063; --f-accent: #a80d2c;
+  --c1: #ffffff; --c2: #ffd23f; --c3: #63b8f0; --c4: #3fae49; --rim: #1b1e3d;
+}
+/* Notched corners: four slabs round the box leave out the corner pixel. */
+:root[data-look='arcade'] { --gap: 1rem; --notch: 0 -4px 0 var(--rim), 0 4px 0 var(--rim), -4px 0 0 var(--rim), 4px 0 0 var(--rim); --shadow: var(--notch), 0 12px 0 4px #00000040; --fast: 0ms; --ease: steps(3); --rise: steps(4); --spring: steps(5); --pop: steps(3); }
+:root[data-look='arcade'] :is(.editor, .page-view) { font-size: 0.9688rem; }
+/* Pixels are for reading from across the room. */
+:root[data-look='arcade'] :is(h2, .brand, .auth-brand, .block-heading-1, .block-heading-2, .block-heading-3) { font-family: var(--display); font-weight: 600; letter-spacing: 0; }
+:root[data-look='arcade'] .brand { font-size: 1.25rem; }
+:root[data-look='arcade'] .nav-group h2 { font-size: 0.9375rem; }
+:root[data-look='arcade'] :is(.sidebar, .lit) { margin: 4px; border: 0; box-shadow: var(--notch); }
+:root[data-look='arcade'] .sidebar { background: var(--f-surface); }
+:root[data-look='arcade'] .drawer { background: var(--f-surface); }
+:root[data-look='arcade'] .today-day { color: #fff; text-shadow: 4px 4px 0 var(--c1), 8px 8px 0 #0000004d; }
+:root[data-look='arcade'][data-theme='light'] .today-day { color: #fff; text-shadow: 4px 0 0 var(--rim), -4px 0 0 var(--rim), 0 4px 0 var(--rim), 0 -4px 0 var(--rim), 4px 8px 0 var(--rim); }
+:root[data-look='arcade'] :is(.btn-primary, .btn-secondary, .btn-danger) { box-shadow: var(--notch), inset 0 -4px 0 #0000003b, inset 0 4px 0 #ffffff4d; margin-inline: 4px; }
+:root[data-look='arcade'] .btn-secondary { background: var(--raised); }
+:root[data-look='arcade'] :is(.btn-primary, .btn-secondary, .btn-danger):active:not(:disabled) { scale: 1; translate: 0 4px; box-shadow: var(--notch), inset 0 4px 0 #0000003b; }
+:root[data-look='arcade'] :is(.input, .check, .switch, .segments, .mode-switch, .mode-picker, .search-button, .recipe, .mode-card, .customize ol > li, .map, .compare section, .days span) { border-radius: 0; border: 0; box-shadow: inset 0 0 0 3px var(--line-strong); }
+:root[data-look='arcade'] .input:focus-visible { box-shadow: inset 0 0 0 3px var(--accent), 0 0 0 4px color-mix(in oklab, var(--accent) 35%, transparent); }
+:root[data-look='arcade'] .check { width: 1.25rem; height: 1.25rem; }
+:root[data-look='arcade'] .check:checked { box-shadow: inset 0 0 0 3px var(--accent); }
+:root[data-look='arcade'] :is(.item > .check, .block .check):checked { animation: none; }
+/* A tick made of squares. */
+:root[data-look='arcade'] .check::before { width: 0.75rem; height: 0.75rem; clip-path: polygon(75% 0, 100% 0, 100% 25%, 88% 25%, 88% 50%, 63% 50%, 63% 75%, 50% 75%, 50% 100%, 25% 100%, 25% 75%, 0 75%, 0 50%, 25% 50%, 25% 63%, 50% 63%, 50% 37%, 75% 37%); }
+:root[data-look='arcade'] .switch::before { border-radius: 0; background: var(--bg); }
+:root[data-look='arcade'] .glide { border-radius: 0; box-shadow: none; background: var(--active); }
+:root[data-look='arcade'] .glide.is-moving { transition-duration: 200ms; }
+/* The cursor that blinks beside the chosen line. */
+:root[data-look='arcade'] .nav-item[aria-current]::after { content: ''; margin-left: auto; width: 8px; height: 12px; background: var(--accent); clip-path: polygon(100% 0, 100% 100%, 50% 100%, 50% 75%, 0 75%, 0 25%, 50% 25%, 50% 0); animation: blink 900ms steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+:root[data-look='arcade'] .tile-head { border-bottom: 4px solid var(--line-strong); }
+:root[data-look='arcade'] .tile-head h2 { font-size: 1.5rem; }
+:root[data-look='arcade'] :is(.avatar, .count, .badge, .page-row .page-icon, .spinner) { border-radius: 0; }
+:root[data-look='arcade'] .swatches input + * { border-radius: 0; }
+:root[data-look='arcade'] .mode-switch b { font-family: var(--display); font-size: 0.625rem; font-weight: 500; }
+:root[data-look='arcade'] .tile { border: 0; border-radius: 0; box-shadow: var(--notch); margin: 4px; }

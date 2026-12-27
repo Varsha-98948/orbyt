@@ -2,9 +2,11 @@ import { api } from '../lib/api'
 import { ApiError, errorMessage } from '../lib/http'
 import { currentRoute, navigate, pagePath } from '../lib/router'
 import type {
-  DashboardLayout, Deadline, InterfaceSettings, Mode, ModeInfo, Page, Recipe, SharedPage, SidebarSection, Task, User, Workspace,
+  DashboardLayout, Deadline, InterfaceSettings, Mode, ModeInfo, Notification, Page, Recipe, SharedMode, SharedPage, SidebarSection, Task, User, Workspace,
 } from '../lib/types'
 import { documents } from '../editor/pageDocument'
+import { connectionsStore } from './connections'
+import { clearHolidays } from './holidays'
 import { createStore, toast, toastError, useStore } from './feedback'
 import { pulse } from './ui'
 
@@ -22,9 +24,13 @@ export interface WorkspaceState {
   modes: ModeInfo[]
   /** Pages other people shared with this user. */
   shared: SharedPage[]
+  /** Whole modes other people shared with this user. */
+  sharedModes: SharedMode[]
+  /** Newest first. */
+  notifications: Notification[]
 }
 
-const empty = { status: 'loading', pages: [], tasks: [], deadlines: [], recipes: [], modes: [], shared: [] } as unknown as WorkspaceState
+const empty = { status: 'loading', pages: [], tasks: [], deadlines: [], recipes: [], modes: [], shared: [], sharedModes: [], notifications: [] } as unknown as WorkspaceState
 
 export const workspaceStore = createStore<WorkspaceState>(empty)
 export const useWorkspace = () => useStore(workspaceStore)
@@ -60,15 +66,21 @@ async function bootstrap() {
 export async function loadWorkspace() {
   patch({ status: 'loading', error: undefined })
   try {
-    const { user, workspace, settings, pages, tasks, deadlines, recipes, modes, shared } = await bootstrap()
+    const { user, workspace, settings, pages, tasks, deadlines, recipes, modes, shared, sharedModes, notifications } = await bootstrap()
     documents.setUser(user.id)
-    workspaceStore.set({ status: 'ready', user, workspace, settings, pages, tasks, deadlines, recipes, modes, shared })
+    workspaceStore.set({ status: 'ready', user, workspace, settings, pages, tasks, deadlines, recipes, modes, shared, sharedModes, notifications })
+    announceInvites(notifications)
+    watchForNews()
   } catch (err) {
     patch({ status: 'error', error: errorMessage(err) })
   }
 }
 
 export function clearWorkspace() {
+  clearInterval(newsTimer)
+  announced.clear()
+  connectionsStore.set(null)
+  clearHolidays()
   documents.clear()
   workspaceStore.set(empty)
 }
@@ -80,6 +92,7 @@ const loaders = {
   deadlines: () => api.deadlines.list(),
   recipes: () => api.recipes.list(),
   shared: () => api.sharing.withMe(),
+  notifications: () => api.notifications.list(),
 }
 type Kind = keyof typeof loaders
 const latest: Partial<Record<Kind, number>> = {}
@@ -97,6 +110,53 @@ export async function refresh(...kinds: Kind[]) {
     })
   )
 }
+
+// News. Asked for once a minute, only while someone is looking and has touched the app lately, so an open tab left alone costs nothing.
+const NEWS_MS = 60_000
+const IDLE_MS = 5 * 60_000
+let newsTimer: ReturnType<typeof setInterval> | undefined
+let lastNews = 0
+let lastTouch = 0
+const ANNOUNCED = 'orbyt:announced'
+/** Kept for the visit, so that a reload doesn’t say it all again. */
+const announced = new Set<string>((() => { try { return (sessionStorage.getItem(ANNOUNCED) ?? '').split(',') } catch { return [] } })())
+
+/** Says so when someone has shared a page, once for each invitation. */
+function announceInvites(notifications: Notification[]) {
+  const fresh = notifications.filter((n) => (n.kind === 'invite' || n.kind === 'mode_invite') && !n.read_at && !announced.has(n.id))
+  if (!fresh.length) return
+  for (const n of fresh) announced.add(n.id)
+  try { sessionStorage.setItem(ANNOUNCED, [...announced].join()) } catch { /* It may be said twice. */ }
+  // Shared shows them already.
+  if (window.location.pathname === '/shared') return
+  if (fresh.length === 1) {
+    const [n] = fresh
+    toast(`${n.data.person} shared ${n.kind === 'mode_invite' ? `the ${n.data.title} mode` : `“${n.data.title}”`} with you`, { action: { label: 'Open', run: () => navigate(n.kind === 'mode_invite' ? '/shared' : pagePath(n.data.page_id!)) } })
+  } else if (fresh.length) toast(`You have ${fresh.length} new invitations`, { action: { label: 'See them', run: () => navigate('/shared') } })
+}
+export async function checkNews() {
+  lastNews = Date.now()
+  const known = new Set(get().notifications.map((n) => n.id))
+  await refresh('notifications')
+  const fresh = get().notifications.filter((n) => !known.has(n.id))
+  // The list of pages first, so the page is there when the message is pressed.
+  if (fresh.some((n) => n.kind === 'invite' || n.kind === 'mode_invite')) await refresh('shared')
+  announceInvites(fresh)
+}
+function watchForNews() {
+  lastNews = lastTouch = Date.now()
+  clearInterval(newsTimer)
+  newsTimer = setInterval(() => {
+    if (document.visibilityState === 'visible' && Date.now() - lastTouch < IDLE_MS) void checkNews()
+  }, NEWS_MS)
+}
+/** Someone who comes back should not wait for the next minute. */
+const onReturn = () => {
+  lastTouch = Date.now()
+  if (get().status === 'ready' && document.visibilityState === 'visible' && Date.now() - lastNews > NEWS_MS / 2) void checkNews()
+}
+document.addEventListener('visibilitychange', onReturn)
+for (const kind of ['pointerdown', 'keydown'] as const) window.addEventListener(kind, () => { if (Date.now() - lastTouch > IDLE_MS) onReturn(); else lastTouch = Date.now() }, { passive: true, capture: true })
 
 let taskTimer: ReturnType<typeof setTimeout> | undefined
 function scheduleTaskRefresh() {
@@ -158,7 +218,20 @@ export const actions = {
   },
 
   // Sharing
-  setPageShared: (id: string, shared: boolean) => patch({ pages: get().pages.map((p) => (p.id === id ? { ...p, shared } : p)) }),
+  setPageShared: (id: string, changes: Pick<Page, 'shared' | 'linked'>) => patch({ pages: get().pages.map((p) => (p.id === id ? { ...p, ...changes } : p)) }),
+  setModeShared: (name: Mode, shared: boolean) => patch({ modes: get().modes.map((m) => (m.name === name ? { ...m, shared } : m)) }),
+  /** Opening a page answers its invitation, and the one to the mode it came with. */
+  sawSharedPage(id: string) {
+    const from = get().shared.find((p) => p.id === id)?.mode_share_id
+    if (from) {
+      if (get().sharedModes.some((m) => m.id === from && m.unopened)) patch({ sharedModes: get().sharedModes.map((m) => (m.id === from ? { ...m, unopened: false } : m)) })
+      const invited = get().notifications.filter((n) => !n.read_at && n.data.share_id === from).map((n) => n.id)
+      if (invited.length) void actions.readNotifications(invited)
+    }
+    if (get().shared.some((p) => p.id === id && p.unopened)) patch({ shared: get().shared.map((p) => (p.id === id ? { ...p, unopened: false } : p)) })
+    const about = get().notifications.filter((n) => !n.read_at && n.kind === 'invite' && n.data.page_id === id).map((n) => n.id)
+    if (about.length) void actions.readNotifications(about)
+  },
   async updateSharedPage(id: string, changes: { title?: string; icon?: string }) {
     const shared = get().shared.map((p) => (p.id === id ? { ...p, ...changes } : p))
     return Boolean(await optimistic({ shared }, () => api.pages.update(id, changes)))
@@ -167,9 +240,40 @@ export const actions = {
     await documents.peek(page.id)?.flush()
     const shared = get().shared.filter((p) => p.id !== page.id)
     if (await optimistic({ shared }, () => api.sharing.leave(page.id))) {
-      navigate('/pages', { replace: true })
+      navigate('/shared', { replace: true })
       toast(`“${page.title}” is off your list`)
     }
+  },
+
+  /** Adds a page to someone else’s mode, for those who may. */
+  async createSharedPage(mode: SharedMode, parentId: string | null = null) {
+    try {
+      const { page } = await api.pages.create({ id: crypto.randomUUID(), title: 'Untitled', mode_share_id: mode.id, parent_page_id: parentId })
+      await refresh('shared')
+      navigate(pagePath(page.id))
+    } catch (err) {
+      toastError(errorMessage(err))
+    }
+  },
+  async leaveSharedMode(mode: SharedMode) {
+    await documents.flushAll()
+    const { shared, sharedModes } = get()
+    if (await optimistic({ shared: shared.filter((p) => p.mode_share_id !== mode.id), sharedModes: sharedModes.filter((m) => m.id !== mode.id) }, () => api.sharing.leaveMode(mode.id))) {
+      navigate('/shared', { replace: true })
+      toast(`${mode.name} is off your list`)
+      // A page may also have been shared by itself.
+      void refresh('shared')
+    }
+  },
+
+  // Notifications
+  async readNotifications(ids?: string[]) {
+    const now = new Date().toISOString()
+    const notifications = get().notifications.map((n) => (n.read_at || (ids && !ids.includes(n.id)) ? n : { ...n, read_at: now }))
+    await optimistic({ notifications }, () => api.notifications.read(ids))
+  },
+  async clearNotifications() {
+    await optimistic({ notifications: get().notifications.filter((n) => !n.read_at) }, () => api.notifications.clear())
   },
 
   // Pages
@@ -188,6 +292,9 @@ export const actions = {
     const result = await optimistic({ pages }, () => api.pages.update(id, changes))
     if (!result) return false
     replacePage(result.page)
+    const moved = new Set(result.alsoMoved)
+    if (moved.size) patch({ pages: get().pages.map((p) => (moved.has(p.id) ? { ...p, mode: result.page.mode } : p)) })
+    if (changes.mode !== undefined) void refresh('tasks')
     if (changes.title !== undefined) {
       // Links to this page elsewhere were rewritten too.
       renamesStore.set((n) => n + 1)

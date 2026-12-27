@@ -4,16 +4,17 @@ import { isPlainObject, mode, optionalText, text } from '../lib/validate.js';
 import {
   DEFAULT_WIDGETS, INTERFACE_COLUMNS, SIDEBAR_SECTIONS, cleanDashboard, cleanSidebar, presentInterface, readInterface, undoInterface, updateInterface,
 } from '../services/interface.js';
+import { collectNotifications } from '../services/notifications.js';
 import { MODES_QUERY, requireModes } from '../services/modes.js';
-import { IS_SHARED, SHARED_WITH_ME } from '../services/sharing.js';
+import { IS_SHARED, MODES_WITH_ME, SHARED_WITH_ME } from '../services/sharing.js';
 import { PAGE_COLUMNS } from '../services/pages.js';
 import { WORKSPACE_COLUMNS, ensureWorkspace, getWorkspace } from '../services/workspace.js';
 import { DEADLINE_COLUMNS, TASKS_QUERY } from './items.js';
 import { RECIPES_QUERY, rescheduleAll } from './recipes.js';
 
-export function workspaceRoutes(router) {
+export function workspaceRoutes(router, holidays) {
   // Everything the app needs to start, after making sure the workspace exists.
-  router.add('GET', '/api/workspace/bootstrap', async ({ db, user, query }) => {
+  router.add('GET', '/api/workspace/bootstrap', async ({ db, user, query, now }) => {
     let [workspace] = await db.query(
       `SELECT ${WORKSPACE_COLUMNS}, EXISTS (SELECT 1 FROM public.workspace_interface_settings i WHERE i.user_id = $1) AS complete
        FROM public.workspaces WHERE user_id = $1`,
@@ -31,9 +32,11 @@ export function workspaceRoutes(router) {
       { text: RECIPES_QUERY, params: [user.id] },
       { text: MODES_QUERY, params: [user.id] },
       { text: SHARED_WITH_ME, params: [user.id] },
+      { text: MODES_WITH_ME, params: [user.id] },
+      ...collectNotifications(user.id, workspace.timezone, now()),
     ]);
-    const [[settings], pages, tasks, deadlines, recipes, modes, shared] = batch;
-    return { user, workspace, created, settings: presentInterface(settings), modes, pages, tasks, deadlines, recipes, shared };
+    const [[settings], pages, tasks, deadlines, recipes, modes, shared, sharedModes] = batch;
+    return { user, workspace, created, settings: presentInterface(settings), modes, pages, tasks, deadlines, recipes, shared, sharedModes, notifications: batch.at(-1) };
   });
 
   router.add('GET', '/api/workspace', async ({ db, user, query }) => ({ workspace: await ensureWorkspace(db, user, query.get('tz')), user }));
@@ -65,14 +68,23 @@ export function workspaceRoutes(router) {
     await db.transaction([
       { text: 'DELETE FROM public.workspace_blueprint_shares WHERE shared_with_user_id = $1', params: [user.id] },
       { text: 'DELETE FROM public.workspace_page_members m USING neon_auth."user" me WHERE me.id = $1 AND me."emailVerified" AND m.email = lower(me.email)', params: [user.id] },
+      { text: 'DELETE FROM public.workspace_mode_members m USING neon_auth."user" me WHERE me.id = $1 AND me."emailVerified" AND m.email = lower(me.email)', params: [user.id] },
+      // Invitations in other people's news name the caller and their pages.
+      { text: "DELETE FROM public.workspace_notifications n USING public.workspace_page_members m JOIN public.workspace_pages p ON p.id = m.page_id WHERE p.user_id = $1 AND n.once = 'invite:' || m.id", params: [user.id] },
+      { text: "DELETE FROM public.workspace_notifications n USING public.workspace_mode_members m WHERE m.user_id = $1 AND n.once = 'mode_invite:' || m.id", params: [user.id] },
       { text: 'DELETE FROM public.workspaces WHERE user_id = $1', params: [user.id] },
     ]);
     return {};
   });
 
+  // Without a country, the one the person's time zone belongs to.
+  router.add('GET', '/api/workspace/holidays', async ({ db, user, query }) => holidays.read({
+    country: query.get('country') || null, timezone: (await getWorkspace(db, user.id)).timezone, year: Number(query.get('year')),
+  }));
+
   // A copy of all the caller's content in a readable format.
   router.add('GET', '/api/workspace/export', async ({ db, user }) => {
-    const [workspace, modes, pages, deadlines, recipes, blueprints] = await db.transaction([
+    const [workspace, modes, pages, deadlines, recipes, blueprints, connections] = await db.transaction([
       { text: 'SELECT name, description, timezone, created_at FROM public.workspaces WHERE user_id = $1', params: [user.id] },
       { text: MODES_QUERY, params: [user.id] },
       {
@@ -88,8 +100,10 @@ export function workspaceRoutes(router) {
       { text: 'SELECT name, description, mode, enabled, trigger_type, trigger_config, conditions, actions, failure_policy FROM public.workspace_recipes WHERE user_id = $1', params: [user.id] },
       // No longer part of the app, but still the user's own data.
       { text: 'SELECT name, description, target_mode, config, content_bundle FROM public.workspace_blueprints WHERE user_id = $1', params: [user.id] },
+      // Without the address, which would let anyone holding the file post there.
+      { text: 'SELECT kind, name FROM public.workspace_connections WHERE user_id = $1 ORDER BY created_at', params: [user.id] },
     ]);
-    return { format: 'orbyt-export', exported_at: new Date().toISOString(), workspace: workspace[0], modes, pages, deadlines, recipes, blueprints };
+    return { format: 'orbyt-export', exported_at: new Date().toISOString(), workspace: workspace[0], modes, pages, deadlines, recipes, blueprints, connections };
   });
 
   router.add('PATCH', '/api/workspace/mode', async ({ db, user, body }) => {

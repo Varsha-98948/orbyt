@@ -1,0 +1,74 @@
+/* Desktop. Every screen is a window, and every edge catches the light from the top left. */
+[data-look='desktop'] {
+  --font: Tahoma, Verdana, 'Segoe UI', system-ui, sans-serif; --display: Tahoma, Verdana, 'Segoe UI', system-ui, sans-serif; --display-weight: 700; --display-spacing: -0.02em;
+  --text-xs: 0.75rem; --text-sm: 0.8125rem; --text-base: 0.875rem; --text-2xl: 1.875rem; --text-3xl: 2rem; --radius-s: 0px; --radius: 0px; --radius-l: 0px; --radius-xl: 0px; --pill: 0px;
+}
+[data-look='desktop'][data-theme='light'] {
+  --w-bg: #ffffff; --w-surface: #cfccc4; --w-raised: #cfccc4; --w-sunken: #f0eee8; --w-well: #ffffff; --w-text: #0a0a0a; --w-muted: #4b4b4b; --w-edge: #6b6b6b;
+  --w-solid: #000082; --w-on-solid: #ffffff; --w-accent: #000082; --w-on-accent: #ffffff;
+  --f-bg: #cfccc4; --f-surface: #cfccc4; --f-raised: #dddad2; --f-text: #0a0a0a; --f-muted: #3d3d3d; --f-accent: #000082;
+  --c1: #ffffff; --c2: #5fa8e0; --c3: #008080; --hi: #ffffff; --lo: #7d7a73; --ink: #1c1c1c; --title: linear-gradient(90deg, #000082, #1a6bc0);
+}
+[data-look='desktop'][data-theme='dark'] {
+  --w-bg: #1b1b20; --w-surface: #36363f; --w-raised: #3d3d47; --w-sunken: #25252b; --w-well: #131317; --w-text: #f2f2f4; --w-muted: #bdbdc6; --w-edge: #8a8a98;
+  --w-solid: #8f7bff; --w-on-solid: #0d0826; --w-accent: #bfb2ff; --w-on-accent: #160d3a;
+  --f-bg: #36363f; --f-surface: #36363f; --f-raised: #44444f; --f-text: #f2f2f4; --f-muted: #c6c6cf; --f-accent: #cfc4ff;
+  --c1: #b9a8ff; --c2: #3b2a86; --c3: #1d1238; --hi: #63636f; --lo: #17171b; --ink: #0a0a0c; --title: linear-gradient(90deg, #4a2fc0, #8a4bd0);
+}
+:root[data-look='desktop'] { --gap: 0.625rem; --topbar: 2.75rem; --sidebar: 15.5rem; --out: inset -1px -1px 0 var(--ink), inset 1px 1px 0 var(--hi), inset -2px -2px 0 var(--lo); --in: inset 1px 1px 0 var(--lo), inset -1px -1px 0 var(--hi), inset 2px 2px 0 var(--ink); --shadow: var(--out), 6px 8px 0 #00000040; --rise: steps(6); --spring: steps(6); --slow: 160ms; --travel: 200ms; }
+:root[data-look='desktop'] .shell[data-scrolled] { --topbar: 2.75rem; }
+:root[data-look='desktop'] :is(.sidebar, .column) { background: var(--f-bg); box-shadow: var(--out); padding: 4px; }
+:root[data-look='desktop'] .column:has(.on-sky) { background: linear-gradient(var(--f-bg), var(--f-bg)) 0 0 / 100% calc(var(--topbar) + 4px) no-repeat; }
+/* The title bar holds the name of the window, and the buttons keep their own colours. */
+:root[data-look='desktop'] :is(.sidebar .brand, .drawer .brand) { min-height: 1.875rem; margin: calc(-1 * var(--s3)) calc(-1 * var(--s4)) 0; padding: 0 var(--s3); background: var(--title); color: #fff; font-size: var(--text-base); font-weight: 700; }
+:root[data-look='desktop'] .drawer .brand { margin-right: 2.75rem; }
+:root[data-look='desktop'] .topbar { background: var(--title); --text: #ffffff; --muted: #ffffff; --accent: #ffffff; --on-accent: #14141c; --danger: #ffd9d2; --sky: transparent; padding-right: var(--s2); }
+:root[data-look='desktop'] .topbar :is(.crumb-parent, .save-status) { color: #fff; }
+:root[data-look='desktop'] .topbar .crumb-parent::after { color: #ffffffb3; }
+:root[data-look='desktop'] .topbar .topbar-title { opacity: 1; translate: 0; font-weight: 700; }
+:root[data-look='desktop'] .topbar .btn:not(.btn-ghost) { color: var(--w-text); background: var(--w-surface); }
+:root[data-look='desktop'] .topbar .btn-ghost:is(:hover, [aria-expanded='true'], [aria-pressed='true']):not(:disabled) { background: #ffffff2e; color: #fff; }
+:root[data-look='desktop'] .topbar :focus-visible { outline-color: #fff; }
+:root[data-look='desktop'] .lit { border: 0; box-shadow: var(--in); padding: 2px; }
+:root[data-look='desktop'] .btn { font-weight: 500; }
+:root[data-look='desktop'] :is(.btn-primary, .btn-secondary, .btn-danger) { box-shadow: var(--out); }
+:root[data-look='desktop'] .btn-secondary { background: var(--w-surface); }
+:root[data-look='desktop'] :is(.btn-primary, .btn-secondary, .btn-danger):active:not(:disabled) { scale: 1; box-shadow: var(--in); }
+:root[data-look='desktop'] .btn-primary { font-weight: 700; }
+:root[data-look='desktop'] :is(.input, .check, .search-button, .mode-switch, .mode-picker, .segments, .map, .talk p) { border: 0; border-radius: 0; background-color: var(--well); box-shadow: inset 0 0 0 1px var(--line-strong), var(--in); }
+:root[data-look='desktop'] .sky :is(.mode-switch, .search-button) { background: var(--w-well); }
+:root[data-look='desktop'] .talk .talk-you { background: var(--solid); }
+:root[data-look='desktop'] .input:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+:root[data-look='desktop'] .check:checked { background: var(--well); }
+:root[data-look='desktop'] .check::before { background: var(--text); }
+:root[data-look='desktop'] :is(.item > .check, .block .check) { width: 1.125rem; height: 1.125rem; border-radius: 0; }
+:root[data-look='desktop'] .switch { border-radius: 0; background: var(--well); box-shadow: var(--in), inset 0 0 0 1px var(--line-strong); }
+:root[data-look='desktop'] .switch::before { border-radius: 0; background: var(--w-surface); box-shadow: var(--out); }
+:root[data-look='desktop'] .switch:checked { background: var(--accent); }
+/* The chosen line is filled, as it is in any list. */
+:root[data-look='desktop'] .glide { border-radius: 0; background: var(--w-solid); box-shadow: none; }
+:root[data-look='desktop'] :is(.mode-switch input:checked + span, .mode-picker input:checked + span, .segments input:checked + span, .nav > .nav-item[aria-current], .nav > .nav-item[aria-current] svg, .nav-group:not(.nav-pinned) .nav-item[aria-current], .nav-tabs a[aria-current]) { color: var(--w-on-solid); }
+:root[data-look='desktop'] :is(.mode-switch, .mode-picker) input:checked + span .glyph { --p: var(--w-on-solid); stroke: var(--w-on-solid); }
+:root[data-look='desktop'] .mode-switch :is(label, .mode-add) > span:not(.mode-badge), :root[data-look='desktop'] .mode-switch b { color: inherit; font-weight: 400; }
+:root[data-look='desktop'] .nav-item, :root[data-look='desktop'] .mode-switch label { min-height: 1.875rem; color: var(--w-text); }
+:root[data-look='desktop'] :is(.recipe, .mode-card, .customize ol > li, .compare section, .page-panel, .notice) { border: 0; border-radius: 0; background: var(--w-surface); box-shadow: var(--out); }
+:root[data-look='desktop'] .dialog { padding: 3px; }
+/* Here a dialog is a window, and floats. */
+@media (min-width: 40.01rem) { :root[data-look='desktop'] .dialog-sheet { margin: auto; max-height: min(46rem, calc(100dvh - 2rem)); } }
+@media (max-width: 40rem) { :root[data-look='desktop'] .dialog-sheet { padding-bottom: var(--below); } }
+:root[data-look='desktop'] .dialog-sheet .dialog-head::before { content: none; }
+:root[data-look='desktop'] .dialog-head { padding: 0 4px 0 var(--s3); min-height: 1.875rem; align-items: center; background: var(--title); color: #fff; flex-wrap: wrap; }
+:root[data-look='desktop'] .dialog-head h2 { font-size: var(--text-base); font-weight: 700; letter-spacing: 0; padding: 0.375rem 0; }
+:root[data-look='desktop'] .dialog-head p { color: #fff; margin: 0; padding-bottom: 0.375rem; }
+:root[data-look='desktop'] .dialog-head .btn { color: var(--w-text); background: var(--w-surface); box-shadow: var(--out); min-height: 1.5rem; width: 1.5rem; }
+:root[data-look='desktop'] .dialog-body { padding-top: var(--s4); }
+:root[data-look='desktop'] .menu { padding: 3px; }
+:root[data-look='desktop'] .menu-item:is(:hover, :focus-visible, [aria-selected='true']):not(:disabled), :root[data-look='desktop'] .menu-item:is(:hover, :focus-visible, [aria-selected='true']):not(:disabled) :is(svg:not(.glyph), .end) { background: var(--w-solid); color: var(--w-on-solid); }
+:root[data-look='desktop'] .toast { background: var(--w-surface); color: var(--w-text); border-radius: 0; }
+:root[data-look='desktop'] .toast-error { background: var(--danger-solid); color: #fff; }
+:root[data-look='desktop'] :is(.avatar, .badge, .count, .page-row .page-icon) { border-radius: 0; }
+:root[data-look='desktop'] .today-day { font-size: clamp(2.25rem, 4vw, 3.25rem); }
+:root[data-look='desktop'] .tile { border: 0; border-radius: 0; box-shadow: var(--out), 0 14px 30px -18px #000; padding: 4px; gap: 0; }
+:root[data-look='desktop'] .tile-head { min-height: 1.875rem; padding: 0 var(--s2); background: var(--title); --text: #ffffff; --muted: #ffffff; --accent: #ffffff; color: #ffffff; }
+:root[data-look='desktop'] .tile-body { padding: var(--s4); }
+:root[data-look='desktop'] .dock-item[aria-current] { color: var(--w-on-solid); }

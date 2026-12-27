@@ -7,6 +7,7 @@ import { addModes } from '../support/harness.js'
 import { createApi } from '../../server/app.js'
 import { createAuthenticator } from '../../server/lib/auth.js'
 import { createLogger, readJson, sendJson } from '../../server/lib/http.js'
+import { createHolidays } from '../../server/services/holidays.js'
 import { createScheduler } from '../../server/services/scheduler.js'
 import { createStaticHandler, securityHeaders } from '../../server/static.js'
 
@@ -19,9 +20,15 @@ process.env.VITE_NEON_AUTH_URL = stack.authUrl
 await build({ root, logLevel: 'warn', build: { outDir, emptyOutDir: true } })
 
 const logger = { ...createLogger(), info: () => true }
-const scheduler = createScheduler({ db: stack.db, logger })
+// Keeps what would go to another website.
+const sent = []
+const send = async (url, body) => void sent.push({ url, body })
+const scheduler = createScheduler({ db: stack.db, logger, send })
+// One day off on the 15th of every month, in every country.
+const months = Array.from({ length: 36 }, (_, i) => { const d = new Date(Date.UTC(new Date().getUTCFullYear() - 1, i, 15)); return d.toISOString().slice(0, 10).replaceAll('-', '') })
+const holidays = createHolidays({ fetchCalendar: async () => `BEGIN:VCALENDAR\r\n${months.map((d) => `BEGIN:VEVENT\r\nUID:${d}\r\nSUMMARY:Lantern Day\r\nDTSTART;VALUE=DATE:${d}\r\nDESCRIPTION:Public holiday\r\nEND:VEVENT\r\n`).join('')}END:VCALENDAR\r\n` })
 const api = createApi({
-  db: stack.db, logger, scheduler, limits: { perUser: 10_000, perClient: 100_000 },
+  db: stack.db, logger, scheduler, send, holidays, limits: { perUser: 10_000, perClient: 100_000 },
   authenticate: createAuthenticator({ db: stack.db, jwksUrl: stack.jwksUrl, issuer: stack.authOrigin }),
 })
 const files = createStaticHandler(outDir)
@@ -33,6 +40,7 @@ http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost')
     // Things a person cannot do from the page: read an email, or wait until next Monday.
     if (url.pathname === '/__test/mail') return sendJson(res, 200, { mails: stack.mails.filter((m) => m.to === url.searchParams.get('to')) })
+    if (url.pathname === '/__test/sent') return sendJson(res, 200, { sent: sent.filter((s) => s.url === url.searchParams.get('url')) })
     if (url.pathname === '/__test/due') {
       const { email } = await readJson(req)
       await stack.pg.query(

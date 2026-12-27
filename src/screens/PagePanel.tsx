@@ -4,6 +4,7 @@ import { api } from '../lib/api'
 import { formatDateTime } from '../lib/dates'
 import { errorMessage } from '../lib/http'
 import { pagePath } from '../lib/router'
+import { plainText } from '../editor/inline'
 import type { Block, Page, PageLink } from '../lib/types'
 import { toast, toastError } from '../state/feedback'
 import { openDialog, panelStore, type PagePanel as Tab } from '../state/ui'
@@ -43,7 +44,7 @@ function References({ page }: { page: Page }) {
       {items.map((b) => (
         <li key={b.pageId}>
           <Link to={pagePath(b.pageId)}><span aria-hidden>{b.icon}</span> {b.title}</Link>
-          {b.snippets.map((s, i) => <p key={i}>{s}</p>)}
+          {b.snippets.map((s, i) => <p key={i}>{plainText(s)}</p>)}
         </li>
       ))}
     </ul>

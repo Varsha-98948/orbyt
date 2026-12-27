@@ -1,6 +1,7 @@
-import { HttpError, badRequest, isUuid, notFound } from '../lib/http.js';
+import { HttpError, badRequest, describeError, isUuid, notFound } from '../lib/http.js';
 import { blocks as validBlocks, icon, mode, text, url } from '../lib/validate.js';
-import { IS_SHARED, pageAccess } from '../services/sharing.js';
+import { IS_SHARED, modeAccess, pageAccess } from '../services/sharing.js';
+import { noteEdited, noteModeOpened, noteOpened } from '../services/notifications.js';
 import {
   PAGE_COLUMNS, createPage, createSnapshot, editBlocks, previewOf, purgePage, readBlocks, renamePage, restorePage, saveBlocks, trashPage,
 } from '../services/pages.js';
@@ -38,17 +39,20 @@ export function pageRoutes(router) {
   router.add('POST', '/api/workspace/pages', async ({ db, user, body }) => {
     const b = await body();
     const initial = b.initialBlocks ?? (b.content ? [{ type: 'paragraph', content: b.content }] : []);
+    // A friend who may edit a shared mode can add pages to it. Those belong to the mode’s owner.
+    const place = b.mode_share_id === undefined ? null : await modeAccess(db, user, isUuid(b.mode_share_id) ? b.mode_share_id : null);
+    if (place && b.parent_page_id) await pageAccess(db, user, isUuid(b.parent_page_id) ? b.parent_page_id : null, 'edit');
     const page = await createPage(db, {
-      userId: user.id,
+      userId: place?.ownerId ?? user.id,
       ...(isUuid(b.id) ? { id: b.id } : {}),
       title: b.title === undefined || !String(b.title).trim() ? 'Untitled' : text(b.title, 'Title'),
       icon: icon(b.icon),
-      mode: mode(b.mode, 'Personal'),
+      mode: place?.mode ?? mode(b.mode, 'Personal'),
       parentId: b.parent_page_id ? (isUuid(b.parent_page_id) ? b.parent_page_id : (() => { throw badRequest('The parent page is not valid.'); })()) : null,
-      pinned: b.pinned === true,
+      pinned: b.pinned === true && !place,
       blocks: validBlocks(initial),
     });
-    return { status: 201, page };
+    return { status: 201, page: place ? { id: page.id } : page };
   });
 
   router.add('GET', '/api/workspace/trash', async ({ db, user }) => ({
@@ -87,6 +91,7 @@ export function pageRoutes(router) {
     const access = await pageAccess(db, user, params.id, Object.keys(b).every((k) => k === 'title' || k === 'icon') ? 'edit' : 'owner');
     const userId = access.ownerId;
     let page = await requirePage(db, userId, params.id);
+    let alsoMoved = [];
 
     if (b.parent_page_id !== undefined || b.icon !== undefined || b.mode !== undefined || b.pinned !== undefined) {
       const moving = b.parent_page_id !== undefined;
@@ -105,23 +110,33 @@ export function pageRoutes(router) {
         if (!check.found) throw badRequest('The parent page no longer exists.', 'invalid_parent');
         if (check.cycle) throw badRequest('A page cannot be moved inside one of its own sub-pages.', 'invalid_parent');
       }
-      [page] = await db.query(
-        `UPDATE public.workspace_pages SET
-           icon = COALESCE($3, icon), mode = COALESCE($4, mode), pinned = COALESCE($5::boolean, pinned),
+      // The sub-pages filed with it go along to another mode. Left behind, they would stay shared with friends of the old one.
+      const [row] = await db.query(
+        `WITH RECURSIVE below AS (
+           SELECT id, mode FROM public.workspace_pages WHERE id = $1 AND user_id = $2
+           UNION SELECT p.id, p.mode FROM public.workspace_pages p JOIN below b ON p.parent_page_id = b.id AND p.mode = b.mode WHERE p.user_id = $2),
+         moved AS (
+           UPDATE public.workspace_pages SET mode = $4::text
+           WHERE $4::text IS NOT NULL AND user_id = $2 AND id <> $1 AND mode <> $4::text AND id IN (SELECT id FROM below) RETURNING id)
+         UPDATE public.workspace_pages SET
+           icon = COALESCE($3, icon), mode = COALESCE($4::text, mode), pinned = COALESCE($5::boolean, pinned),
            parent_page_id = CASE WHEN $6::boolean THEN $7::uuid ELSE parent_page_id END, updated_at = NOW()
-         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING ${PAGE_COLUMNS}`,
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING ${PAGE_COLUMNS}, ARRAY(SELECT id FROM moved) AS also_moved`,
         [
           page.id, userId, b.icon === undefined ? null : icon(b.icon), b.mode === undefined ? null : mode(b.mode),
           typeof b.pinned === 'boolean' ? b.pinned : null, moving, parentId,
         ]
       );
-      if (!page) throw notFound('Page');
+      if (!row) throw notFound('Page');
+      const { also_moved, ...rest } = row;
+      page = rest;
+      alsoMoved = also_moved;
     }
     if (b.title !== undefined) {
       const title = typeof b.title === 'string' && !b.title.trim() ? 'Untitled' : text(b.title, 'Title');
       if (title !== page.title) page = await renamePage(db, userId, page.id, title);
     }
-    if (access.role === 'owner') return { page };
+    if (access.role === 'owner') return { page, alsoMoved };
     const { id, title, content, icon: emoji, updated_at } = page;
     return { page: { id, title, content, icon: emoji, updated_at } };
   });
@@ -133,20 +148,23 @@ export function pageRoutes(router) {
   });
 
   router.add('GET', '/api/workspace/pages/:id/blocks', async ({ db, user, params, query }) => {
-    const { ownerId } = await pageAccess(db, user, params.id);
+    const { ownerId, role } = await pageAccess(db, user, params.id);
+    if (role !== 'owner' && !query.has('since')) await Promise.all([noteOpened(db, user, params.id, ownerId), noteModeOpened(db, user, params.id, ownerId)]);
     const { blocks, revision, title } = await readBlocks(db, ownerId, params.id);
     // A page open on someone else's screen asks often, and usually nothing has changed.
     return query.get('since') === String(revision) ? { revision, title } : { blocks, revision, title };
   });
 
-  router.add('PUT', '/api/workspace/pages/:id/blocks', async ({ db, user, params, body }) => {
+  router.add('PUT', '/api/workspace/pages/:id/blocks', async ({ db, user, params, body, now, logger }) => {
     const b = await body();
     const blocks = validBlocks(b.blocks);
-    const { ownerId } = await pageAccess(db, user, params.id, 'edit');
+    const { ownerId, role } = await pageAccess(db, user, params.id, 'edit');
     const saved = await saveBlocks(db, {
       userId: ownerId, pageId: params.id, baseRevision: baseRevision(b.base_revision), blocks,
       ...(b.replace_conflict === true ? { backupSummary: 'Version replaced after a conflict' } : {}),
     });
+    // The text is safe by now, so this must not turn the save into a failure.
+    if (role !== 'owner') await noteEdited(db, user, params.id, ownerId, now()).catch((err) => logger.error('notice not stored', describeError(err)));
     return { ...saved, preview: previewOf(blocks), savedAt: new Date().toISOString() };
   });
 

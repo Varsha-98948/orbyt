@@ -4,7 +4,8 @@ export type Route =
   | { name: 'home' }
   | { name: 'pages'; view: 'list' | 'map' | 'trash' }
   | { name: 'page'; id: string }
-  | { name: 'automations'; view: 'recipes' | 'history' }
+  | { name: 'shared' }
+  | { name: 'automations'; view: 'recipes' | 'history' | 'connections' }
   | { name: 'insights' }
   | { name: 'settings' }
   | { name: 'reset-password' }
@@ -22,9 +23,9 @@ export function parseRoute(pathname: string): Route {
     if (second === 'map' || second === 'trash') return { name: 'pages', view: second }
     return UUID.test(second) ? { name: 'page', id: second } : { name: 'not-found' }
   }
-  if (first === 'automations' && (!second || second === 'history')) return { name: 'automations', view: second ? 'history' : 'recipes' }
+  if (first === 'automations' && (!second || second === 'history' || second === 'connections')) return { name: 'automations', view: second === 'history' || second === 'connections' ? second : 'recipes' }
   if (first === 's' && second) return { name: 'linked-page', token: second }
-  if (!second && (first === 'insights' || first === 'settings' || first === 'reset-password')) return { name: first }
+  if (!second && (first === 'shared' || first === 'insights' || first === 'settings' || first === 'reset-password')) return { name: first }
   return { name: 'not-found' }
 }
 
@@ -39,6 +40,8 @@ export function navigate(path: string, { replace = false } = {}) {
 
 export const pagePath = (id: string) => `/pages/${id}`
 export const linkFor = (token: string) => `${window.location.origin}/s/${token}`
+/** Where other websites start a recipe. */
+export const hookAddress = (token: string) => `${window.location.origin}/api/hooks/${token}`
 export const currentRoute = () => parseRoute(pathStore.get())
 export const usePath = () => useStore(pathStore)
 export const useRoute = (): Route => parseRoute(usePath())

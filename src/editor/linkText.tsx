@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react'
 import { navigate, pagePath } from '../lib/router'
 import type { Page } from '../lib/types'
-
-const LINK = /\[\[([^[\]\n]+)\]\]|https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]]/g
+import { parseInline, type InlineNode } from './inline'
 
 export const findPageByTitle = (pages: Page[], title: string) => {
   const wanted = title.trim().toLowerCase()
@@ -12,13 +11,14 @@ export const findPageByTitle = (pages: Page[], title: string) => {
 export interface TextLink { start: number; end: number; page?: Page; url?: string }
 
 export function findLinks(text: string, pages: Page[]): TextLink[] {
-  const links: TextLink[] = []
-  for (const m of text.matchAll(LINK)) {
-    const page = m[1] ? findPageByTitle(pages, m[1]) : undefined
-    if (m[1] && !page) continue
-    links.push({ start: m.index, end: m.index + m[0].length, page, url: m[1] ? undefined : m[0] })
-  }
-  return links
+  const read = (nodes: InlineNode[]): TextLink[] => nodes.flatMap((n) => {
+    if (n.kind === 'page') {
+      const page = findPageByTitle(pages, n.target!)
+      return page ? [{ start: n.start, end: n.end, page }] : []
+    }
+    return n.kind === 'link' || n.kind === 'url' ? [{ start: n.start, end: n.end, url: n.target }] : read(n.children)
+  })
+  return read(parseInline(text))
 }
 
 export function followLink(link: TextLink) {
@@ -26,28 +26,56 @@ export function followLink(link: TextLink) {
   else if (link.url) window.open(link.url, '_blank', 'noopener,noreferrer')
 }
 
-/** The same characters as the text field beneath it, with links that can be clicked. */
-export function renderText(text: string, pages: Page[]): ReactNode {
-  const links = findLinks(text, pages)
-  if (!links.length) return text
-  const parts: ReactNode[] = []
-  let at = 0
-  for (const link of links) {
-    parts.push(text.slice(at, link.start))
-    parts.push(
-      <a
-        key={link.start} href={link.page ? pagePath(link.page.id) : link.url} tabIndex={-1} target={link.url ? '_blank' : undefined} rel={link.url ? 'noopener noreferrer' : undefined}
-        onClick={(e) => {
-          if (!link.page || e.ctrlKey || e.metaKey || e.shiftKey) return
-          e.preventDefault()
-          followLink(link)
-        }}
-      >
-        {text.slice(link.start, link.end)}
-      </a>
-    )
-    at = link.end
+const TAG = { bold: 'strong', italic: 'em', strike: 's', highlight: 'mark', code: 'code' } as const
+
+/**
+ * A line with its marks shown. With `raw`, every stored character is there and takes exactly the room it takes in
+ * the text field beneath, so that the cursor sits where it seems to. Each piece says where it is in the stored text.
+ */
+export function renderText(text: string, pages: Page[], raw = false): ReactNode {
+  const nodes = parseInline(text)
+  if (nodes.every((n) => n.kind === 'text')) return text
+
+  const piece = (from: number, to: number, className?: string) => (to > from ? <span key={from} data-at={from} className={className}>{text.slice(from, to)}</span> : null)
+  const draw = (n: InlineNode): ReactNode => {
+    if (n.kind === 'text') return piece(n.start, n.end)
+    if (n.kind === 'page' || n.kind === 'link' || n.kind === 'url') {
+      const page = n.kind === 'page' ? findPageByTitle(pages, n.target!) : undefined
+      if (n.kind === 'page' && !page) return piece(n.start, n.end)
+      const link: TextLink = { start: n.start, end: n.end, page, url: page ? undefined : n.target }
+      return [
+        raw && piece(n.start, n.from, 'sign'),
+        <a
+          key={`a${n.start}`} href={page ? pagePath(page.id) : n.target} tabIndex={-1} target={page ? undefined : '_blank'} rel={page ? undefined : 'noopener noreferrer'}
+          onClick={(e) => {
+            if (!page || e.ctrlKey || e.metaKey || e.shiftKey) return
+            e.preventDefault()
+            followLink(link)
+          }}
+        >
+          {piece(n.from, n.to)}
+        </a>,
+        raw && piece(n.to, n.end, 'sign'),
+      ]
+    }
+    const Tag = TAG[n.kind]
+    return [raw && piece(n.start, n.from, 'sign'), <Tag key={`m${n.start}`}>{n.children.length ? n.children.map(draw) : piece(n.from, n.to)}</Tag>, raw && piece(n.to, n.end, 'sign')]
   }
-  parts.push(text.slice(at))
-  return parts
+  return nodes.map(draw)
+}
+
+/** Where in the stored text a point on the drawn text is. Null when only the field itself knows, as in code. */
+export function offsetAt(drawn: HTMLElement, x: number, y: number): number | null {
+  drawn.style.pointerEvents = 'auto'
+  const doc = drawn.ownerDocument as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null }
+  const spot = doc.caretPositionFromPoint?.(x, y)
+  const range = spot ? null : doc.caretRangeFromPoint?.(x, y)
+  drawn.style.pointerEvents = ''
+  const node = spot?.offsetNode ?? range?.startContainer
+  const offset = spot?.offset ?? range?.startOffset ?? 0
+  if (node && node === drawn.lastChild) return (drawn.nextElementSibling as HTMLTextAreaElement | null)?.value.length ?? null
+  // A line without marks is one piece of text.
+  if (node && node.nodeType === Node.TEXT_NODE && node === drawn.firstChild) return offset
+  const piece = node?.parentElement?.closest<HTMLElement>('[data-at]')
+  return piece && drawn.contains(piece) ? Number(piece.dataset.at) + offset : null
 }

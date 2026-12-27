@@ -1,40 +1,50 @@
 import { Menu as MenuIcon, Plus, Search, Sparkle, X } from 'lucide-react'
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { keepWhatWasAsked } from '../lib/keep'
-import { styleOf } from '../lib/modes'
+import { styleOf, wearTone } from '../lib/modes'
 import { useRoute, type Route } from '../lib/router'
 import { useStore } from '../state/feedback'
-import { customizingStore, drawerStore, openDialog, pulseStore } from '../state/ui'
+import { styleStore } from '../state/style'
+import { customizingStore, drawerStore, openDialog, tourStore } from '../state/ui'
 import { refresh, useWorkspace } from '../state/workspace'
 import StudyPad from '../study/StudyPad'
 import { Backdrop } from '../ui/Backdrop'
 import { Button, IconButton } from '../ui/Button'
+import { ConfirmHost } from '../ui/Confirm'
+import { FloatingMenu } from '../ui/Menu'
+import { OrbytMark } from '../ui/Mode'
 import { EmptyState, Skeleton } from '../ui/Feedback'
-import { still } from '../ui/motion'
 import { sunlight } from '../ui/sun'
 import { Link } from '../ui/Link'
 import { HomeScreen } from '../screens/HomeScreen'
 import { DialogHost } from './DialogHost'
 import { ErrorBoundary } from './ErrorBoundary'
 import { PageBar, SharedPageBar } from './PageBar'
-import { Sidebar } from './Sidebar'
+import { Notifications } from './Notifications'
+import { Dock } from './Dock'
+import { AccountMenu, Sidebar } from './Sidebar'
 
 const PageScreen = lazy(() => import('../screens/PageScreen'))
 const SharedPageScreen = lazy(() => import('../screens/SharedPageScreen'))
 const PagesScreen = lazy(() => import('../screens/PagesScreen'))
 const AutomationsScreen = lazy(() => import('../screens/AutomationsScreen'))
+const SharedScreen = lazy(() => import('../screens/SharedScreen'))
 const InsightsScreen = lazy(() => import('../screens/InsightsScreen'))
 const SettingsScreen = lazy(() => import('../screens/SettingsScreen'))
 
+const Tour = lazy(() => import('../help/Tour'))
+
 const TITLES: Record<Exclude<Route['name'], 'page' | 'reset-password' | 'linked-page'>, string> = {
-  home: 'Home', pages: 'Pages', automations: 'Automations', insights: 'Insights', settings: 'Settings', 'not-found': 'Not found',
+  home: 'Home', pages: 'Pages', shared: 'Shared', automations: 'Automations', insights: 'Insights', settings: 'Settings', 'not-found': 'Not found',
 }
 
 export function Shell() {
   const route = useRoute()
-  const { settings, pages, shared, modes, workspace } = useWorkspace()
+  const { settings, pages, shared, modes, workspace, notifications, user } = useWorkspace()
+  const dock = !useStore(styleStore).bar
+  const unread = notifications.filter((n) => !n.read_at).length
   const main = useRef<HTMLElement>(null)
-  const shell = useRef<HTMLDivElement>(null)
+  const touring = useStore(tourStore) !== null
   const [scrolled, setScrolled] = useState(false)
   const page = route.name === 'page' ? pages.find((p) => p.id === route.id) : undefined
   const theirs = route.name === 'page' && !page ? shared.find((p) => p.id === route.id) : undefined
@@ -42,20 +52,13 @@ export function Shell() {
   const place = route.name === 'page' ? route.id : route.name
 
   const { tone } = styleOf(modes, settings.active_mode)
-  const sun = sunlight()
 
   // Before anything is painted, so a change of mode is one change.
-  useLayoutEffect(() => { document.documentElement.dataset.tone = tone }, [tone])
+  useLayoutEffect(() => { wearTone(tone) }, [tone])
   useEffect(() => void keepWhatWasAsked(), [])
-  // The light answers when something is finished, and spreads along the whole edge for the last one.
-  useEffect(() => pulseStore.subscribe(() => {
-    if (still()) return
-    const { clear } = pulseStore.get()
-    shell.current?.animate([{ '--flare': 0 }, { '--flare': clear ? 1 : 0.4, offset: clear ? 0.3 : 0.18 }, { '--flare': 0 }] as unknown as Keyframe[], { duration: clear ? 2600 : 1100, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
-  }), [])
   useEffect(() => {
-    document.title = `${title} · ${workspace.name}`
-  }, [title, workspace.name])
+    document.title = `${unread ? `(${unread}) ` : ''}${title} · ${workspace.name}`
+  }, [title, workspace.name, unread])
   useEffect(() => {
     main.current?.scrollTo(0, 0)
     setScrolled(false)
@@ -65,19 +68,21 @@ export function Shell() {
   }, [place])
 
   return (
-    <div className="shell" ref={shell} data-scrolled={scrolled || undefined} style={sun}>
-      <Backdrop sunX={parseFloat(String((sun as Record<string, unknown>)['--sun-x'])) / 100} />
+    <div className="shell" data-scrolled={scrolled || undefined} style={sunlight()}>
+      <Backdrop />
       <a href="#main" className="skip-link" onClick={(e) => { e.preventDefault(); main.current?.focus() }}>Skip to content</a>
-      <aside className="sidebar sky" aria-label="Sidebar"><Sidebar /></aside>
-      <Drawer />
+      {!dock && <><aside className="sidebar sky" aria-label="Sidebar"><Sidebar /></aside><Drawer /></>}
       <div className="column">
         <header className="topbar sky">
-          <IconButton className="only-narrow" label="Open menu" icon={<MenuIcon />} onClick={() => drawerStore.set(true)} />
+          {dock ? <Link to="/" className="home-mark" aria-label={`${workspace.name}, home`} title={workspace.name}><OrbytMark /></Link>
+            : <IconButton className="only-narrow menu-button" data-news={unread > 0 || undefined} label="Open menu" icon={<MenuIcon />} onClick={() => drawerStore.set(true)} />}
           {page ? <PageBar page={page} /> : theirs ? <SharedPageBar page={theirs} /> : <p className="topbar-title truncate">{title}</p>}
           <div className="topbar-end">
-            <IconButton className="only-narrow" label="Search" icon={<Search />} onClick={() => openDialog({ type: 'palette' })} />
+            {!dock && <IconButton className="only-narrow" label="Search" icon={<Search />} onClick={() => openDialog({ type: 'palette' })} />}
+            <Notifications />
             <Button variant="ghost" className="ask-button" icon={<Sparkle aria-hidden />} onClick={() => openDialog({ type: 'assistant' })}><span>Ask Orbyt</span></Button>
             <Button variant={page || theirs ? 'secondary' : 'primary'} className="new-button" icon={<Plus aria-hidden />} onClick={() => openDialog({ type: 'new-page' })}><span>New page</span></Button>
+            {dock && <AccountMenu small name={user.name || user.email} email={user.email} />}
           </div>
         </header>
         <main id="main" ref={main} tabIndex={-1} className={route.name === 'home' ? 'on-sky' : 'lit'}
@@ -90,6 +95,7 @@ export function Shell() {
               {route.name === 'home' && <HomeScreen />}
               {route.name === 'page' && (page ? <PageScreen key={page.id} page={page} /> : theirs ? <SharedPageScreen key={theirs.id} page={theirs} /> : <PageMissing key={route.id} />)}
               {route.name === 'pages' && <PagesScreen view={route.view} />}
+              {route.name === 'shared' && <SharedScreen />}
               {route.name === 'automations' && <AutomationsScreen view={route.view} />}
               {route.name === 'insights' && <InsightsScreen />}
               {route.name === 'settings' && <SettingsScreen />}
@@ -100,8 +106,12 @@ export function Shell() {
           </ErrorBoundary>
         </main>
       </div>
+      {dock && <Dock />}
       <DialogHost />
+      <ConfirmHost />
+      <FloatingMenu />
       <StudyPad />
+      {touring && <Suspense fallback={null}><Tour /></Suspense>}
     </div>
   )
 }

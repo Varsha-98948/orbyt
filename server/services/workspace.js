@@ -17,7 +17,7 @@ const STARTER_PAGES = [
       h('Try these first'),
       todo('Tick this box. It also appears under Tasks on your home screen'),
       todo('Press Ctrl+K (⌘K on Mac) to jump to any page'),
-      todo('Add a mode for another part of your life, such as College or Office, with the + at the top left'),
+      todo('Add a mode for another part of your life, such as College or Office, from the mode button in the bar'),
       todo('Create a page with the New page button'),
       h('Link pages together'),
       p('Write a page title in double brackets to link to it, like [[Weekly plan]]. The linked page shows where it is mentioned.'),

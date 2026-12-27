@@ -6,16 +6,22 @@ const SIZES = [
   ['large desktop', 1920, 1080], ['laptop', 1280, 720], ['tablet landscape', 1180, 820], ['tablet portrait', 768, 1024],
   ['phone portrait', 360, 740], ['phone landscape', 740, 360],
 ] as const
-const ROUTES = ['/', '/pages', '/pages/map', '/automations', '/automations/history', '/insights', '/settings']
+const ROUTES = ['/', '/pages', '/pages/map', '/shared', '/automations', '/automations/connections', '/automations/history', '/insights', '/settings']
 
 async function settled(page: Page) {
   await expect(page.getByRole('main')).toBeVisible()
   await expect(page.locator('.skeleton')).toHaveCount(0)
 }
 
-const FITS = [...SIZES.map((s) => [...s, 'horizon'] as const), ['phone in the widest type', 360, 740, 'phosphor'], ['phone in large type', 360, 740, 'press'], ['tablet in the widest type', 768, 1024, 'phosphor']] as const
-for (const [name, width, height, look] of FITS) {
+const FITS = [
+  ...SIZES.map((s) => [...s, 'obsidian', 'dock'] as const), ...SIZES.filter(([, w]) => w < 1200).map(([name, w, h]) => [`${name}, with a sidebar`, w, h, 'paper', 'left'] as const),
+  ...(['ink', 'toon', 'clay', 'arcade', 'sketch', 'desktop', 'neon'] as const).flatMap((look) => [[`phone in ${look}`, 360, 740, look, 'dock'], [`tablet in ${look}`, 768, 1024, look, 'dock']] as const),
+]
+for (const [name, width, height, look, bar] of FITS) test.describe(() => {
+  test.use({ bar })
   test(`nothing is cut off: ${name}`, async ({ page, email }) => {
+    // Nine screens, one after another.
+    test.setTimeout(60_000)
     expect(email).toBeTruthy()
     await page.evaluate((look) => localStorage.setItem('orbyt:look', look), look)
     await page.reload()
@@ -42,7 +48,7 @@ for (const [name, width, height, look] of FITS) {
       await expect(page.getByRole('banner').getByRole('button', { name: 'New page' }), route).toBeInViewport({ ratio: 1 })
     }
   })
-}
+})
 
 test('a save problem does not push anything off a small screen', async ({ page, email, context }) => {
   expect(email).toBeTruthy()
@@ -65,7 +71,7 @@ test('the menu on a phone opens, navigates and closes', async ({ page, email }) 
   await expect(page).toHaveURL('/automations')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByRole('button', { name: 'Search' }).click()
-  await expect(page.getByRole('combobox')).toBeFocused()
+  await expect(page.getByRole('dialog').getByRole('combobox')).toBeFocused()
 })
 
 const rules = async (page: Page, where: string) => {
@@ -74,14 +80,31 @@ const rules = async (page: Page, where: string) => {
   expect.soft(violations.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target} ${n.any[0]?.message ?? ''}`).slice(0, 4).join(' | ')}`), where).toEqual([])
 }
 
-for (const look of ['aurora', 'deep', 'contour', 'phosphor', 'press']) {
+/** One of every kind of line. */
+async function writeAll(page: Page) {
+  const lines = ['# Heading', '[] A task with https://example.com and **bold**, *italic*, ==marked==, ~~struck~~ and `code`', '', '> A toggle', 'inside', '', '" A quote', '', '!! A callout', '', '```const a = "text" // note', '']
+  for (const [i, line] of lines.entries()) {
+    if (i) await page.keyboard.press(lines[i - 1].startsWith('```') ? 'Control+Enter' : 'Enter')
+    if (!line.startsWith('```')) { await page.keyboard.type(line); continue }
+    await page.keyboard.type('```')
+    await page.locator('.block-code textarea').fill(line.slice(3))
+  }
+  await page.locator('.block-code select').selectOption('javascript')
+  await page.locator('textarea[data-block]').last().click()
+  await page.keyboard.type('/table')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.block-table')).toBeVisible()
+}
+
+for (const look of ['obsidian', 'ink', 'toon', 'clay', 'arcade', 'sketch', 'desktop', 'neon', 'paper', 'slate', 'sand', 'sage', 'blush', 'mono']) test.describe(() => {
+  test.use({ bar: 'dock' })
   test(`accessibility rules hold in ${look}, dark and light`, async ({ page, email }) => {
     test.setTimeout(90_000)
     expect(email).toBeTruthy()
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await newPage(page, 'Accessible')
     await block(page).click()
-    await page.keyboard.type('[] A task with https://example.com')
+    await writeAll(page)
     await saved(page)
     const address = page.url()
     for (const theme of ['dark', 'light']) {
@@ -90,14 +113,14 @@ for (const look of ['aurora', 'deep', 'contour', 'phosphor', 'press']) {
       await expect(page.locator('html')).toHaveAttribute('data-look', look)
       await saved(page)
       await rules(page, `${theme} page`)
-      for (const route of ['/', '/pages', '/insights', '/settings']) {
+      for (const route of ['/', '/pages', '/shared', '/automations/connections', '/insights', '/settings']) {
         await page.goto(route)
         await settled(page)
         await rules(page, `${theme} ${route}`)
       }
     }
   })
-}
+})
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`accessibility rules hold on every screen and dialog (${scheme})`, async ({ page, email }) => {
@@ -135,7 +158,23 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: /Asha Rao/ }).click()
     await check('menu')
-    await page.getByRole('menuitem', { name: 'Themes' }).click()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: /^Notifications/ }).click()
+    await expect(page.getByRole('dialog', { name: 'Notifications' })).toBeVisible()
+    await check('notifications')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('?')
+    await expect(page.getByRole('dialog', { name: 'Help' })).toBeVisible()
+    await page.getByRole('dialog').locator('summary').first().click()
+    await check('help')
+    await page.getByRole('radio', { name: 'Shortcuts' }).click()
+    await check('shortcuts')
+    await page.getByRole('dialog', { name: 'Help' }).getByRole('button', { name: /tour/i }).first().click()
+    await expect(page.getByRole('heading', { name: 'Let me show you around' })).toBeVisible()
+    await check('tour')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: /Asha Rao/ }).click()
+    await page.getByRole('menuitem', { name: 'Make it yours' }).click()
     await check('themes')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Control+k')
@@ -147,6 +186,13 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.getByRole('button', { name: 'Use Weekly Planning Routine' }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await check('recipe')
+    await page.getByRole('radio', { name: 'A website calls' }).click()
+    await check('recipe with an address')
+    await page.keyboard.press('Escape')
+    await page.goto('/automations/connections')
+    await page.getByRole('button', { name: /^Discord/ }).click()
+    await expect(page.getByRole('dialog', { name: 'Connect Discord' })).toBeVisible()
+    await check('connect')
     await page.keyboard.press('Escape')
     await page.goto('/')
     await page.getByRole('button', { name: 'Customise', exact: true }).click()

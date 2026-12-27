@@ -8,7 +8,20 @@ const BLOCK_JSON = `jsonb_build_object('id', id, 'page_id', page_id, 'type', typ
   'properties', properties, 'position', position, 'created_at', created_at, 'updated_at', updated_at)`;
 
 /** Preview text kept on the page row for lists. */
-export const previewOf = (blocks) => blocks.map((b) => b.content.trim()).filter(Boolean).join(' ').slice(0, 1000);
+export function previewOf(blocks) {
+  let out = '';
+  for (const b of blocks) {
+    // No further than needed, because a page can be very long.
+    if (out.length >= 1000) break;
+    const start = b.content.slice(0, 2000);
+    const text = (b.type === 'code' ? start : plain(start)).trim();
+    if (text) out += (out && ' ') + text;
+  }
+  return out.slice(0, 1000);
+}
+
+/** Text without the signs that make it bold, struck through and so on. */
+const plain = (s) => s.replace(/\t/g, ' ').replace(/(\*\*|~~|==|`)(?=\S)(.+?)(?<=\S)\1/g, '$2').replace(/(\*\*|~~|==)(?=\S)(.+?)(?<=\S)\1/g, '$2').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '$1');
 
 /** Keeps automatic history useful without letting it grow forever. Named checkpoints are never removed here. */
 const PRUNE_HISTORY = `

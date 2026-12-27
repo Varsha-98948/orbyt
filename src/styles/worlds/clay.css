@@ -1,0 +1,46 @@
+/* Clay. Everything has been rolled between two palms. */
+[data-look='clay'] {
+  --font: 'Nunito Variable', system-ui, sans-serif; --display: 'Nunito Variable', system-ui, sans-serif; --display-weight: 850; --display-spacing: -0.035em;
+  --text-base: 0.9375rem; --radius-s: 12px; --radius: 18px; --radius-l: 24px; --radius-xl: 36px;
+}
+[data-look='clay'][data-theme='light'] {
+  --w-bg: #fff5f0; --w-surface: #fffaf7; --w-raised: #ffffff; --w-sunken: #fbe7de; --w-well: #ffffff; --w-text: #40293c; --w-muted: #755c71; --w-edge: #a3829a;
+  --w-solid: #cf3568; --w-on-solid: #ffffff; --w-accent: #b52a58; --w-on-accent: #ffffff;
+  --f-bg: #ffd8cd; --f-surface: #ffeae3; --f-raised: #fff3ee; --f-text: #40293c; --f-muted: #6b4d62; --f-accent: #a32450;
+  --c1: #ff9dbb; --c2: #ffcf74; --c3: #b7a3f7; --c4: #8fe0c4;
+  --lift: #ffffffd9; --press: #b0677f3d; --drop: #b8607a4d;
+}
+[data-look='clay'][data-theme='dark'] {
+  --w-bg: #2c2139; --w-surface: #372a47; --w-raised: #423355; --w-sunken: #251b31; --w-well: #1e1628; --w-text: #fdf0f6; --w-muted: #c8b2ca; --w-edge: #9882a8;
+  --w-solid: #ff93b3; --w-on-solid: #3b1024; --w-accent: #ffa3bf; --w-on-accent: #3b1024;
+  --f-bg: #1e1529; --f-surface: #2f2340; --f-raised: #423355; --f-text: #fdf0f6; --f-muted: #c8b2ca; --f-accent: #ffa3bf;
+  --c1: #e0608e; --c2: #e8a94c; --c3: #8268e0; --c4: #42b08d;
+  --lift: #ffffff2b; --press: #00000059; --drop: #00000080;
+}
+/* Light from the top left, a dent of shade at the bottom right, and a soft shadow under it all. */
+:root[data-look='clay'] { --gap: 1rem; --sidebar: 17rem; --puff: inset 3px 4px 8px var(--lift), inset -5px -7px 14px var(--press), 0 14px 28px -10px var(--drop); --dent: inset 3px 4px 8px var(--press), inset -2px -2px 6px var(--lift); }
+:root[data-look='clay'] { --shadow: inset 3px 4px 8px var(--lift), inset -4px -5px 12px var(--press), 0 30px 60px -18px var(--drop); }
+:root[data-look='clay'] .sidebar { background: var(--f-surface); border-radius: var(--radius-xl); box-shadow: var(--puff); }
+:root[data-look='clay'] .drawer { background: var(--f-surface); }
+:root[data-look='clay'] .lit { border: 0; border-radius: var(--radius-xl); box-shadow: 0 24px 50px -24px var(--drop); }
+/* The shine sits above what scrolls. */
+:root[data-look='clay'] :is(.btn-primary, .btn-secondary, .btn-danger) { box-shadow: var(--puff); min-height: calc(var(--control) + 0.25rem); font-weight: 750; padding-inline: 1.25rem; }
+:root[data-look='clay'] :is(.btn-small, .btn-icon):is(.btn-primary, .btn-secondary, .btn-danger) { min-height: var(--control); padding-inline: var(--s3); }
+:root[data-look='clay'] .btn-secondary { background: var(--raised); }
+:root[data-look='clay'] :is(.btn-primary, .btn-secondary, .btn-danger):active:not(:disabled) { box-shadow: var(--dent); scale: 0.94 0.9; }
+:root[data-look='clay'] :is(.input, .segments, .mode-switch, .mode-picker, .search-button) { border-color: transparent; box-shadow: var(--dent); background-color: var(--sunken); }
+:root[data-look='clay'] .input { border-color: var(--line-strong); background-color: var(--well); }
+:root[data-look='clay'] .sky :is(.mode-switch, .search-button) { background: var(--f-bg); }
+:root[data-look='clay'] .input:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 24%, transparent), var(--dent); }
+:root[data-look='clay'] .glide { background: var(--raised); box-shadow: var(--puff); }
+:root[data-look='clay'] .tabs:not(.nav-tabs) > .glide { box-shadow: none; }
+:root[data-look='clay'] :is(.recipe, .mode-card, .customize ol > li, .map, .compare section) { border: 0; box-shadow: var(--puff); background-color: var(--surface); border-radius: 28px; }
+:root[data-look='clay'] .page-row .page-icon { background: var(--raised); box-shadow: var(--puff); border-radius: 14px; }
+:root[data-look='clay'] .page-row:hover .page-icon { scale: 1.12 1.06; transition: scale var(--slow) var(--pop); }
+:root[data-look='clay'] .check { border-radius: 7px; box-shadow: var(--dent); }
+:root[data-look='clay'] :is(.item > .check, .block .check) { width: 1.5rem; height: 1.5rem; border-radius: 50%; }
+:root[data-look='clay'] .check:checked { box-shadow: var(--puff); }
+:root[data-look='clay'] .switch { box-shadow: var(--dent); }
+:root[data-look='clay'] .tile-head { border: 0; }
+:root[data-look='clay'] .tile-head h2 { font-size: 1.25rem; font-weight: 800; }
+:root[data-look='clay'] .tile { border: 0; border-radius: 1.75rem; box-shadow: 0 18px 34px -16px var(--drop), inset 0 3px 0 #ffffff26, inset 0 -6px 12px -4px #00000026; }

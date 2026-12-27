@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Menu } from '../ui/Menu'
+import { EmojiBoard } from '../ui/EmojiBoard'
+import { Popover } from '../ui/Menu'
 
 /** The icon and title at the top of a page, for its owner and for people who may edit it. */
 interface HeadProps {
@@ -7,19 +8,11 @@ interface HeadProps {
   onChange: (changes: { title?: string; icon?: string }) => Promise<boolean>
 }
 
-const ICONS: [string, string][] = [
-  ['📄', 'Document'], ['🪐', 'Planet'], ['🛠️', 'Tools'], ['🎯', 'Target'], ['📚', 'Books'], ['💡', 'Idea'], ['⚡', 'Energy'], ['📝', 'Note'], ['🚀', 'Rocket'], ['🧪', 'Experiment'], ['🔖', 'Bookmark'], ['🗂️', 'Folder'],
-]
-
 export function IconPicker({ page, onChange }: HeadProps) {
   return (
-    <Menu label="Page icon" trigger={(props) => <button type="button" className="page-emoji" aria-label={`Change icon, now ${ICONS.find(([i]) => i === page.icon)?.[1] ?? page.icon}`} {...props}>{page.icon}</button>}>
-      <div className="icon-grid" role="none">
-        {ICONS.map(([icon, name]) => (
-          <button key={icon} type="button" role="menuitemradio" tabIndex={-1} aria-checked={icon === page.icon} aria-label={name} title={name} onClick={() => void onChange({ icon })}>{icon}</button>
-        ))}
-      </div>
-    </Menu>
+    <Popover label="Page icon" className="pop-emoji" trigger={(props) => <button type="button" className="page-emoji" aria-label={`Change icon, now ${page.icon}`} {...props}>{page.icon}</button>}>
+      {(close) => <EmojiBoard value={page.icon} autoFocus onPick={(icon) => { close(); void onChange({ icon }) }} />}
+    </Popover>
   )
 }
 

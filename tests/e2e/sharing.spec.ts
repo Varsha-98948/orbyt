@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { PASSWORD, block, expect, newEmail, newPage, saved, signUp, test } from './support'
+import { PASSWORD, block, expect, newEmail, newPage, saved, signUp, test, withBar } from './support'
 
 async function confirmEmail(page: Page, email: string) {
   await page.goto('/settings')
@@ -15,6 +15,7 @@ test('two people write on one page, and access can be narrowed and taken away', 
   test.setTimeout(60_000)
   expect(email).toBeTruthy()
   const guest = await (await browser.newContext()).newPage()
+  await withBar(guest, 'left')
   const address = await signUp(guest)
   await newPage(page, 'Biology revision')
   await block(page).fill('Cells')
@@ -28,10 +29,23 @@ test('two people write on one page, and access can be narrowed and taken away', 
   await expect(page.getByRole('button', { name: 'Shared', exact: true })).toBeVisible()
 
   // Not before the address is known to be theirs.
+  await guest.reload()
+  await expect(guest.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible()
   await guest.goto(page.url())
   await expect(guest.getByText('confirm that address', { exact: false })).toBeVisible()
   await confirmEmail(guest, address)
-  await guest.goto(page.url())
+  // The bell rings, the page waits in Shared, and a press on the news opens it.
+  await guest.goto('/')
+  await guest.getByRole('button', { name: 'Notifications, 1 new' }).click()
+  await expect(guest.getByRole('dialog', { name: 'Notifications' })).toContainText('Asha Rao shared “Biology revision” with you')
+  await guest.keyboard.press('Escape')
+  await guest.getByRole('complementary', { name: 'Sidebar' }).getByRole('radio', { name: /^Shared/ }).click()
+  await expect(guest).toHaveURL('/shared')
+  await expect(guest.getByRole('region', { name: 'With me' })).toContainText('New')
+  await guest.getByRole('button', { name: 'Notifications, 1 new' }).click()
+  await guest.getByRole('button', { name: /shared “Biology revision” with you/ }).click()
+  await expect(guest).toHaveURL(new URL(page.url()).pathname)
+  await expect(guest.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible()
   await expect(block(guest)).toHaveValue('Cells')
   await expect(guest.getByText('Asha Rao’s page', { exact: false })).toBeVisible()
   await expect(guest.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0)
@@ -43,7 +57,12 @@ test('two people write on one page, and access can be narrowed and taken away', 
   await page.mouse.move(300, 300)
   await expect(block(page)).toHaveValue('Cells divide', { timeout: 15_000 })
 
+  // The owner hears of it too, and sees that the invite was opened.
+  await page.getByRole('button', { name: /^Notifications/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Notifications' })).toContainText('edited “Biology revision”')
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Shared', exact: true }).click()
+  await expect(dialog.getByRole('list', { name: 'People with access' })).toContainText('Has opened it')
   await dialog.getByLabel(`What ${address} can do`).selectOption('view')
   await expect(dialog.getByLabel(`What ${address} can do`)).toHaveValue('view')
   await guest.reload()
@@ -95,4 +114,44 @@ test('a private link opens for anyone, can be kept, and stops when it is turned 
   await expect(page.getByLabel('Link to this page')).toHaveCount(0)
   await visitor.goto(link)
   await expect(visitor.getByRole('heading', { name: 'This link doesn’t open anything' })).toBeVisible()
+})
+
+test('a whole mode is shared, new pages follow by themselves, and it can be left', async ({ page, email, browser }) => {
+  test.setTimeout(60_000)
+  expect(email).toBeTruthy()
+  const guest = await (await browser.newContext()).newPage()
+  await withBar(guest, 'left')
+  const address = await signUp(guest)
+  await confirmEmail(guest, address)
+  await page.getByRole('radio', { name: 'Study' }).check()
+  await newPage(page, 'Week one')
+  await saved(page)
+  await page.keyboard.press('Control+k')
+  await page.getByRole('dialog').getByRole('combobox').fill('share this mode')
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Share Study' })
+  await dialog.getByLabel('Friend’s email').fill(address)
+  await dialog.getByRole('button', { name: 'Invite' }).click()
+  await expect(dialog.getByRole('list', { name: 'People with access' })).toContainText(address)
+  await page.keyboard.press('Escape')
+  await newPage(page, 'Week two')
+  await saved(page)
+
+  await guest.goto('/shared')
+  const theirs = guest.getByRole('article', { name: 'Asha Rao’s Study' })
+  await expect(theirs.getByRole('link', { name: /Week one/ })).toBeVisible()
+  await expect(theirs.getByRole('link', { name: /Week two/ })).toBeVisible()
+  await theirs.getByRole('button', { name: 'New page' }).click()
+  await expect(guest.getByLabel('Page title')).toBeVisible()
+  await block(guest).fill('From a friend')
+  await saved(guest)
+  await page.goto('/shared')
+  await expect(page.getByRole('button', { name: 'Manage who can open Study' })).toBeVisible()
+  await page.goto('/pages')
+  await expect(page.getByRole('main')).toContainText('From a friend')
+
+  await guest.goto('/shared')
+  await theirs.getByRole('button', { name: 'Options for Study' }).click()
+  await guest.getByRole('menuitem', { name: 'Take off my list' }).click()
+  await expect(theirs).toHaveCount(0)
 })

@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useDocument, useLiveSync } from '../editor/useDocument'
 import type { SharedPage } from '../lib/types'
 import { actions } from '../state/workspace'
@@ -10,6 +11,7 @@ export default function SharedPageScreen({ page }: { page: SharedPage }) {
   const { doc, state } = useDocument(page.id)
   const edits = page.role === 'edit'
   useLiveSync(doc, true)
+  useEffect(() => { if (state.status === 'ready') actions.sawSharedPage(page.id) }, [page.id, state.status])
   const change = (changes: { title?: string; icon?: string }) => actions.updateSharedPage(page.id, changes)
   return (
     <div className="page-layout">

@@ -5,6 +5,7 @@ import { commands as allCommands, shortcutLabel, type Command } from '../lib/com
 import { formatDue } from '../lib/dates'
 import { errorMessage } from '../lib/http'
 import { navigate, pagePath } from '../lib/router'
+import { plainText } from '../editor/inline'
 import type { SearchResult } from '../lib/types'
 import { openDialog } from '../state/ui'
 import { actions, useWorkspace } from '../state/workspace'
@@ -94,7 +95,7 @@ export default function Palette({ onClose, initialQuery = '' }: { onClose: () =>
     return [
       { title: 'Pages', options: titles.map((p) => ({ id: p.id, label: <Marked text={p.title} query={q} />, icon: <span aria-hidden>{p.icon}</span>, note: p.mode, run: () => openPage(p.id) })) },
       { title: 'Shared with me', options: shared.filter((p) => scope === 'all' && p.title.toLowerCase().includes(lower)).slice(0, 5).map((p) => ({ id: p.id, label: <Marked text={p.title} query={q} />, icon: <span aria-hidden>{p.icon}</span>, note: p.owner_name, run: () => go(() => navigate(pagePath(p.id))) })) },
-      { title: 'In your pages', options: of('content').map((r) => ({ id: r.id, label: <Marked text={r.snippet ?? ''} query={q} />, note: r.title, icon: <span aria-hidden>{r.icon}</span>, run: () => openPage(r.pageId!) })) },
+      { title: 'In your pages', options: of('content').map((r) => ({ id: r.id, label: <Marked text={plainText((r.snippet ?? '').replace(/\t/g, ' '))} query={q} />, note: r.title, icon: <span aria-hidden>{r.icon}</span>, run: () => openPage(r.pageId!) })) },
       { title: 'Tasks', options: of('task').map((r) => ({ id: r.id, label: <Marked text={r.title} query={q} />, note: `${r.checked ? 'Done · ' : ''}${r.subtitle}`, icon: <SquareCheck aria-hidden />, run: () => openPage(r.pageId!) })) },
       {
         title: 'Deadlines',

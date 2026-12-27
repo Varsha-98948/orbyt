@@ -1,0 +1,60 @@
+/* Help */
+.help { height: min(44rem, calc(100dvh - 2.5rem)); }
+.help-top { position: sticky; top: calc(-1 * var(--s2)); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); padding: var(--s2) 0 var(--s3); margin-top: calc(-1 * var(--s2)); background: var(--surface); }
+.help-top .filter-text { position: relative; flex: 1 1 14rem; margin: 0; }
+.help-top .filter-text svg { position: absolute; left: var(--s3); top: 50%; translate: 0 -50%; width: 1rem; height: 1rem; color: var(--muted); pointer-events: none; }
+.help-top .filter-text .input { padding-left: 2.375rem; border-radius: var(--pill); }
+.help-foot { align-self: center; font-size: var(--text-sm); }
+.help-group { padding-top: var(--s4); }
+.help-group h3 { margin-bottom: var(--s1); color: var(--muted); font-size: var(--text-sm); font-weight: 600; }
+.help-group details { border-radius: var(--radius-l); interpolate-size: allow-keywords; transition: background-color var(--slow) var(--ease); }
+.help-group details[open] { background: var(--sunken); }
+.help-group details::details-content { height: 0; overflow: clip; transition: height var(--travel) var(--rise), content-visibility var(--travel) allow-discrete; }
+.help-group details[open]::details-content { height: auto; }
+.help-group summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 2.75rem; padding: 0 var(--s4); margin-inline: 0; border-radius: var(--radius-l); font-weight: 550; cursor: pointer; list-style: none; }
+.help-group summary::-webkit-details-marker { display: none; }
+.help-group summary::after { content: ''; flex: none; width: 0.5rem; height: 0.5rem; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; rotate: 45deg; translate: 0 -2px; transition: rotate var(--slow) var(--spring), translate var(--slow) var(--spring); }
+.help-group [open] > summary::after { rotate: 225deg; translate: 0 2px; }
+.help-group summary:hover { background: var(--hover); }
+.help-group summary:focus-visible { outline-offset: -2px; }
+.help-group details > div { display: grid; justify-items: start; gap: var(--s3); max-width: 44rem; padding: 0 var(--s4) var(--s4); color: var(--muted); }
+.help-none { padding: var(--s6) 0; }
+.keys-list { columns: 2 18rem; column-gap: var(--s7); }
+.keys-list > div { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 2.375rem; border-bottom: 1px solid var(--line); break-inside: avoid; }
+.keys-list dd { display: flex; gap: 0.25rem; }
+
+/* The tour: everything dims but one thing. */
+.tour { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; background: none; color: var(--text); overflow: hidden; }
+.tour::backdrop { background: none; }
+.tour-spot { position: absolute; left: 0; top: 0; border-radius: var(--radius-l); box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.62); transition: translate 620ms var(--spring), width 620ms var(--spring), height 620ms var(--spring); }
+.tour-spot[data-on]::after { content: ''; position: absolute; inset: -3px; border: 2px solid var(--accent); border-radius: inherit; animation: tour-ring 1.8s var(--ease) infinite; }
+@keyframes tour-ring { 70%, 100% { inset: -14px; opacity: 0; } }
+.tour-card { position: absolute; left: 0; top: 0; width: min(23rem, calc(100vw - 1.5rem)); padding: var(--s5); border-radius: var(--radius-xl); background: var(--raised); box-shadow: var(--shadow); transition: translate 620ms var(--spring); }
+.tour-mark { width: 1.75rem; height: 1.75rem; color: var(--accent); }
+.tour-mark g { transform-origin: 12px 12px; animation: spin 6s linear infinite; }
+.tour-words { animation: tour-in 420ms var(--rise); }
+@keyframes tour-in { from { opacity: 0; translate: 0 0.75rem; } }
+.tour-words h2 { margin: var(--s3) 0 var(--s2); font-family: var(--display); font-size: 1.75rem; font-weight: var(--display-weight); letter-spacing: var(--display-spacing); line-height: 1.12; }
+.tour-words p { color: var(--muted); }
+.tour-foot { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s5); }
+.tour-dots { display: flex; gap: 0.3125rem; margin-right: auto; }
+.tour-dots i { width: 0.375rem; height: 0.375rem; border-radius: 1rem; background: var(--line-strong); transition: width var(--slow) var(--spring), background-color var(--slow) var(--ease); }
+.tour-dots i[data-on] { width: 1.125rem; background: var(--accent); }
+.tour-skip { position: absolute; top: var(--s5); right: var(--s5); font-size: var(--text-sm); color: var(--muted); }
+.tour-demo { margin-top: var(--s4); padding: var(--s4); min-height: 8.25rem; border-radius: var(--radius-l); background: var(--sunken); }
+.tour-demo b { display: block; font-weight: 500; }
+.tour-demo b span { display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom; border-right: 2px solid var(--accent); animation: demo-type 5s steps(6) infinite; width: 6ch; font-family: var(--mono); }
+@keyframes demo-type { 0% { width: 0; } 22%, 100% { width: 6ch; } }
+.tour-demo table { width: 100%; margin-top: var(--s3); border-collapse: collapse; font-size: var(--text-sm); transform-origin: 0 0; animation: demo-out 5s var(--spring) infinite; }
+.tour-demo td { padding: 0.375rem 0.625rem; border: 1px solid var(--line-strong); }
+@keyframes demo-out { 0%, 30% { opacity: 0; scale: 0.7; } 42%, 94% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: 1; } }
+
+.steps { display: grid; gap: 2px; }
+.steps button { display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: 2.5rem; padding: 0 var(--s2); border-radius: var(--radius); text-align: left; font-weight: 550; transition: background-color var(--fast) var(--ease), scale var(--slow) var(--spring); }
+.steps button:hover:not(:disabled) { background: var(--hover); }
+.steps button:active:not(:disabled) { scale: 0.98; }
+.steps button:disabled { cursor: default; color: var(--muted); }
+.step-dot { flex: none; display: grid; place-items: center; width: 1.375rem; height: 1.375rem; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--line-strong); }
+.steps .is-next .step-dot { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 4px var(--accent-soft); }
+.steps :disabled .step-dot { background: var(--success); color: var(--surface); box-shadow: none; }
+.step-dot svg { width: 0.875rem; height: 0.875rem; stroke-width: 3; }

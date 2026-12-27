@@ -1,24 +1,36 @@
-import { expect, newPage, openFromSidebar, saved, signUp, test } from './support'
+import { expect, newPage, openFromSidebar, pickLook, saved, signUp, test, withBar } from './support'
 import { test as plain } from '@playwright/test'
 
-plain('a new workspace has Personal, and one press adds another mode', async ({ page }) => {
+plain('a new workspace has Personal, and asks before it adds another mode', async ({ page }) => {
+  await withBar(page, 'left')
   await signUp(page)
   const modes = page.getByRole('complementary', { name: 'Sidebar' }).getByRole('group', { name: 'Mode' }).getByRole('radio')
-  await expect(modes).toHaveCount(1)
-  await page.getByRole('button', { name: /^College/ }).click()
+  // Personal, and what friends share.
   await expect(modes).toHaveCount(2)
-  await expect(page.getByRole('radio', { name: 'Personal' })).toBeChecked()
-  await expect(page.getByRole('button', { name: /^College/ })).toBeDisabled()
+  await page.getByRole('button', { name: 'Add a mode', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'College' }).click()
+  await page.getByRole('button', { name: 'Create mode' }).click()
+  const question = page.getByRole('dialog', { name: 'Add College?' })
+  await question.getByRole('button', { name: 'Not now' }).click()
+  await expect(modes).toHaveCount(2)
+  await page.getByRole('button', { name: 'Create mode' }).click()
+  await question.getByRole('button', { name: 'Add College' }).click()
+  await expect(modes).toHaveCount(3)
+  await expect(page.getByRole('radio', { name: 'College' })).toBeChecked()
 })
 
 test('a mode can be made, renamed with its pages, and deleted into Personal', async ({ page, email }) => {
   expect(email).toBeTruthy()
-  await page.getByRole('button', { name: 'Add a mode' }).click()
+  await page.getByRole('button', { name: 'Add a mode', exact: true }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByLabel('Name').fill('Band')
-  await dialog.getByRole('radio', { name: 'Coral' }).check()
-  await dialog.getByRole('radio', { name: 'Comet' }).check()
+  await dialog.getByLabel('Name', { exact: true }).fill('Band')
+  // Without force, so that the sheet has stopped moving first.
+  await dialog.getByTitle('Coral', { exact: true }).click()
+  await expect(dialog.getByRole('radio', { name: 'Coral' })).toBeChecked()
+  await dialog.getByLabel('Search emoji').fill('guitar')
+  await dialog.getByRole('button', { name: 'guitar', exact: true }).click()
   await dialog.getByRole('button', { name: 'Create mode' }).click()
+  await page.getByRole('button', { name: 'Add Band' }).click()
   await expect(page.getByRole('radio', { name: 'Band', exact: true })).toBeChecked()
   await expect(page.locator('html')).toHaveAttribute('data-tone', 'coral')
   await newPage(page, 'Set list')
@@ -26,10 +38,10 @@ test('a mode can be made, renamed with its pages, and deleted into Personal', as
 
   await page.goto('/settings')
   await page.getByRole('button', { name: 'Edit Band' }).click()
-  await dialog.getByLabel('Name').fill('study')
+  await dialog.getByLabel('Name', { exact: true }).fill('study')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(dialog.getByRole('alert')).toContainText(/already/i)
-  await dialog.getByLabel('Name').fill('Choir')
+  await dialog.getByLabel('Name', { exact: true }).fill('Choir')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('radio', { name: 'Choir' })).toBeChecked()
   await expect(page.getByRole('complementary', { name: 'Sidebar' }).getByRole('link', { name: 'Set list' })).toBeVisible()
@@ -44,7 +56,7 @@ test('a mode can be made, renamed with its pages, and deleted into Personal', as
 
   await page.goto('/settings')
   await page.getByRole('button', { name: 'Edit Personal' }).click()
-  await expect(dialog.getByLabel('Name')).toHaveCount(0)
+  await expect(dialog.getByLabel('Name', { exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Delete mode' })).toHaveCount(0)
 })
 
@@ -64,28 +76,27 @@ test('modes keep the order they are put in', async ({ page, email }) => {
 test('a press while a theme is still opening is not lost', async ({ page, email }) => {
   expect(email).toBeTruthy()
   await page.goto('/settings')
-  const spots = []
-  for (const name of ['Aurora', 'Deep', 'Contour', 'Horizon']) {
-    const box = (await page.locator('.look', { has: page.getByRole('radio', { name }) }).boundingBox())!
-    spots.push([name.toLowerCase(), box.x + box.width / 2, box.y + 40] as const)
-  }
-  for (const [look, x, y] of spots) {
-    await page.mouse.click(x, y)
-    await expect(page.locator('html')).toHaveAttribute('data-look', look, { timeout: 500 })
+  for (const name of ['Ink', 'Toon', 'Clay', 'Obsidian']) {
+    // Every world is laid out differently, so the place is looked up while the last one is still opening.
+    const art = page.locator('.look', { has: page.getByRole('radio', { name }) })
+    await art.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    const box = (await art.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + 40)
+    await expect(page.locator('html')).toHaveAttribute('data-look', name.toLowerCase(), { timeout: 2000 })
   }
 })
 
 test('a theme is chosen, drawn, and still there after a reload', async ({ page, email }) => {
   expect(email).toBeTruthy()
   await page.getByRole('button', { name: /Asha Rao/ }).click()
-  await page.getByRole('menuitem', { name: 'Themes' }).click()
+  await page.getByRole('menuitem', { name: 'Make it yours' }).click()
   const root = page.locator('html')
-  for (const [name, id] of [['Aurora', 'aurora'], ['Deep', 'deep'], ['Contour', 'contour'], ['Phosphor', 'phosphor'], ['Press', 'press']]) {
-    await page.getByRole('dialog').getByRole('radio', { name }).click({ force: true })
+  for (const [name, id] of [['Ink', 'ink'], ['Toon', 'toon'], ['Clay', 'clay'], ['Arcade', 'arcade'], ['Sketchbook', 'sketch'], ['Desktop', 'desktop'], ['Neon', 'neon']]) {
+    await pickLook(page, name)
     await expect(root).toHaveAttribute('data-look', id)
     await expect(page.locator('.shell > .backdrop canvas')).toBeAttached()
     // Something is really drawn there: the sky looks different without it.
-    const sky = () => page.screenshot({ clip: { x: 900, y: 70, width: 300, height: 90 } })
+    const sky = () => page.screenshot({ clip: { x: 260, y: 60, width: 900, height: 80 } })
     await expect.poll(async () => {
       const shown = await sky()
       const hide = await page.addStyleTag({ content: '.backdrop canvas { visibility: hidden }' })
@@ -97,6 +108,6 @@ test('a theme is chosen, drawn, and still there after a reload', async ({ page, 
   await page.getByRole('dialog').getByRole('radio', { name: 'Light' }).click({ force: true })
   await expect(root).toHaveAttribute('data-theme', 'light')
   await page.reload()
-  await expect(root).toHaveAttribute('data-look', 'press')
+  await expect(root).toHaveAttribute('data-look', 'neon')
   await expect(root).toHaveAttribute('data-theme', 'light')
 })

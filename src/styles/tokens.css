@@ -1,46 +1,63 @@
 /* Design tokens. Components use these names only, never raw colours or sizes.
 
-   One idea runs through every screen: a dark sheet with light coming over its edge. The light stands
-   where the sun is in the day, and its colour is the colour of action.
+   A theme is a world of its own: worlds/*.css gives each one its colours, type, corners and edges, in the dark
+   and in the light, and may lay the frame out differently. It never changes what the names below mean.
 
-   A tone is the colour of a mode: a dark, the air that glows at its edge, and a light. A look is what the
-   user makes of it all: it may change the paper, the type, the corners and what moves behind the frame,
-   but never what the names below mean. */
-/* The frame and other tones declare these again. The build turns light-dark() into variables, and those
-   take the theme of the element they are declared on, not of the one that uses them. */
+   --w-* is the page and everything on it. --f-* is the frame round it: the sidebar, the bar and the sky on the
+   home screen. data-theme always says which of the two brightnesses is showing, so nothing here has to ask. */
+
+[data-look], .menu {
+  --bg: var(--w-bg);
+  --surface: var(--w-surface);
+  --raised: var(--w-raised);
+  --sunken: var(--w-sunken);
+  --well: var(--w-well);
+  --text: var(--w-text);
+  --muted: var(--w-muted);
+  --line-strong: var(--w-edge);
+  --solid: var(--w-solid);
+  --on-solid: var(--w-on-solid);
+  --accent: var(--w-accent);
+  --on-accent: var(--w-on-accent);
+}
+[data-own-colours] .sky { --danger: var(--f-danger); --warning: var(--f-warning); --success: var(--f-success); }
+.sky {
+  --bg: var(--f-bg);
+  --surface: var(--f-surface);
+  --raised: var(--f-raised, var(--f-surface));
+  --sunken: var(--f-surface);
+  --text: var(--f-text);
+  --muted: var(--f-muted);
+  --accent: var(--f-accent);
+  --on-accent: var(--f-bg);
+  color: var(--text);
+}
 [data-look], .menu, .sky {
-  --bg: light-dark(var(--paper), color-mix(in oklab, var(--sky) 58%, #050507));
-  --surface: light-dark(color-mix(in oklab, var(--paper) 55%, #ffffff), color-mix(in oklab, var(--sky) 82%, #0a0a0e));
-  --raised: light-dark(#ffffff, color-mix(in oklab, var(--sky), #ffffff 9%));
-  --sunken: light-dark(color-mix(in oklab, var(--sky) 5%, var(--paper)), color-mix(in oklab, var(--sky) 78%, #050507));
-  --well: light-dark(#ffffff, color-mix(in oklab, var(--sky) 40%, #040406));
-  --hover: light-dark(color-mix(in oklab, var(--sky) 6%, transparent), #ffffff12);
-  --active: light-dark(color-mix(in oklab, var(--sky) 11%, transparent), #ffffff1f);
-  --line: light-dark(color-mix(in oklab, var(--sky) 15%, var(--paper)), #ffffff1c);
-  --line-strong: light-dark(color-mix(in oklab, var(--sky) 52%, #ffffff), color-mix(in oklab, var(--sky) 50%, #ffffff));
-  --text: light-dark(color-mix(in oklab, var(--sky) 60%, #0c0c10), var(--chalk));
-  --muted: light-dark(color-mix(in oklab, var(--sky) 68%, #ffffff), color-mix(in oklab, var(--chalk) 70%, var(--sky)));
+  --hover: color-mix(in oklab, var(--text) 7%, transparent);
+  --active: color-mix(in oklab, var(--text) 13%, transparent);
+  --line: color-mix(in oklab, var(--text) 15%, transparent);
+  --accent-soft: color-mix(in oklab, var(--accent) 13%, var(--bg));
+}
+[data-look] { --sky: var(--f-bg); --sun: var(--f-accent); }
 
-  /* The main action on a screen. */
-  --solid: light-dark(var(--sky), var(--sun));
-  --on-solid: light-dark(#fff8ec, var(--sky-deep));
-
-  --danger: light-dark(#b0261c, #ffa091);
-  --danger-soft: light-dark(#ffeae6, color-mix(in oklab, #ff4a36 22%, var(--sky)));
-  --danger-solid: light-dark(#b0261c, #cf3b2c);
-  --warning: light-dark(#7d5200, #ffcf7a);
-  --warning-soft: light-dark(#fff2d9, color-mix(in oklab, #ffb02e 17%, var(--sky)));
-  --success: light-dark(#17663d, #86e0ac);
-  --success-soft: light-dark(#e0f5e8, color-mix(in oklab, #2fc47c 20%, var(--sky)));
-
-  --accent: light-dark(var(--air-ink), var(--sun));
-  --on-accent: light-dark(#ffffff, var(--sky-deep));
-  --accent-soft: color-mix(in oklab, var(--accent) 12%, var(--bg));
+[data-theme='dark'] {
+  color-scheme: dark;
+  --danger: #ffa091; --danger-soft: color-mix(in oklab, #ff4a36 24%, var(--w-bg)); --danger-solid: #c93a2a;
+  --warning: #ffcf7a; --warning-soft: color-mix(in oklab, #ffb02e 19%, var(--w-bg));
+  --success: #86e0ac; --success-soft: color-mix(in oklab, #2fc47c 22%, var(--w-bg));
+  --scrim: #000000a6;
+  --shadow: 0 0 0 1px color-mix(in oklab, var(--w-text) 11%, transparent), 0 2px 6px #00000059, 0 28px 64px -16px #000000cc;
+}
+[data-theme='light'] {
+  color-scheme: light;
+  --danger: #9f1f17; --danger-soft: #ffe7e2; --danger-solid: #b0261c;
+  --warning: #754c00; --warning-soft: #fff0d2;
+  --success: #12603a; --success-soft: #dcf3e5;
+  --scrim: #1c1a2659;
+  --shadow: 0 0 0 1px color-mix(in oklab, var(--w-text) 9%, transparent), 0 2px 6px #0a14160f, 0 28px 64px -16px #0a141652;
 }
 
 :root {
-  color-scheme: light dark;
-
   --font: 'Schibsted Grotesk Variable', system-ui, 'Segoe UI', 'Noto Sans', sans-serif;
   /* Sharp and high in contrast. For titles, days and figures, never for small text. */
   --display: 'Bodoni Moda Variable', 'Bodoni 72', Didot, Georgia, serif;
@@ -71,8 +88,6 @@
   --radius-xl: 20px;
   --pill: 99px;
 
-  /* Only things that float above the page cast a shadow. */
-  --shadow: 0 0 0 1px light-dark(#0a141614, #e6efe917), 0 2px 6px light-dark(#0a14160f, #00000059), 0 28px 64px -16px light-dark(#0a141652, #000000cc);
 
   --control: 2.25rem;
   --ease: cubic-bezier(0.2, 0, 0, 1);
@@ -84,14 +99,15 @@
   --slow: 320ms;
   --travel: 520ms;
 
+  /* Space round the sheet and the sidebar, for themes where they float. */
+  --gap: 0rem;
   --sidebar: 16.5rem;
   --topbar: 3.75rem;
 }
 
-:root[data-theme='light'] { color-scheme: light; }
-:root[data-theme='dark'] { color-scheme: dark; }
 
-/* Sky, the air that glows at its edge, and the sun. --tone-ink is the air dark enough to read on paper. */
+/* The colour of a mode: a dark, its own colour, that colour dark enough to read on paper, and a light. Only the
+   signs of modes wear it. Everything else belongs to the theme. */
 :root, [data-tone='rose'] { --tone-sky: #200e16; --tone-deep: #12060b; --tone-air: #e06a9a; --tone-ink: #a8285f; --tone-sun: #f2bd8c; }
 [data-tone='indigo'] { --tone-sky: #0e142b; --tone-deep: #070a18; --tone-air: #6a8ff0; --tone-ink: #2f4fc4; --tone-sun: #f2b27c; }
 [data-tone='amber'] { --tone-sky: #1f130a; --tone-deep: #110904; --tone-air: #c98a2c; --tone-ink: #8a5809; --tone-sun: #f2d6a0; }
@@ -103,46 +119,10 @@
 [data-tone='lime'] { --tone-sky: #141b0a; --tone-deep: #080c03; --tone-air: #97b440; --tone-ink: #55700f; --tone-sun: #efe4a4; }
 [data-tone='silver'] { --tone-sky: #15161a; --tone-deep: #08090b; --tone-air: #a6abb8; --tone-ink: #565c6b; --tone-sun: #ead9c2; }
 
-/* Where a look takes the tone from. */
-[data-look], [data-tone] { --sky: var(--tone-sky); --sky-deep: var(--tone-deep); --air: var(--tone-air); --air-ink: var(--tone-ink); --sun: var(--tone-sun); }
-/* The sign of a mode, wherever it is drawn. */
-[data-look], [data-tone], .sky, .sky [data-tone] { --p: light-dark(var(--air-ink), var(--air)); }
-[data-look] { --paper: #fcfbf9; --chalk: #f6efe4; }
-
-/* Looks. Horizon is what everything above describes. */
-
-/* Curtains of light behind the frame, in cold air. */
-[data-look='aurora'] { --paper: #f8fafb; --chalk: #edf3f4; --display-weight: 400; --radius: 14px; --radius-l: 18px; --radius-xl: 30px; }
-[data-look='aurora'], [data-look='aurora'] [data-tone]:not([data-look]) { --sky: color-mix(in oklab, var(--tone-sky) 78%, #03202a); --sky-deep: color-mix(in oklab, var(--tone-deep) 80%, #021219); --sun: color-mix(in oklab, var(--tone-air) 46%, #f3f6e9); }
-
-/* Far below the surface. Things light up when something moves past them. */
-[data-look='deep'] { --paper: #f5f9fa; --chalk: #dff0f2; --display: var(--font); --display-weight: 300; --display-spacing: -0.045em; --radius: 16px; --radius-l: 22px; --radius-xl: 28px; }
-[data-look='deep'], [data-look='deep'] [data-tone]:not([data-look]) { --sky: color-mix(in oklab, var(--tone-sky) 42%, #03141f); --sky-deep: color-mix(in oklab, var(--tone-deep) 40%, #010a11); --sun: color-mix(in oklab, var(--tone-air) 20%, #9df5e6); }
-
-/* A walker's map that is never quite still. */
-[data-look='contour'] { --paper: #f7f6f0; --chalk: #f0efe6; --display: var(--font); --display-weight: 650; --display-spacing: -0.05em; --radius-s: 3px; --radius: 5px; --radius-l: 7px; --radius-xl: 10px; }
-[data-look='contour'], [data-look='contour'] [data-tone]:not([data-look]) { --sun: color-mix(in oklab, var(--tone-sun) 55%, #ff8f4d); }
-
-/* A terminal left on overnight. */
-[data-look='phosphor'] { --paper: #f4f6f1; --chalk: color-mix(in oklab, var(--tone-air) 26%, #eef3e9); --font: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace; --display: var(--font); --display-weight: 500; --display-spacing: -0.06em; --radius-s: 0px; --radius: 0px; --radius-l: 0px; --radius-xl: 0px; --pill: 0px; --text-base: 0.8438rem; --text-lg: 0.9375rem; }
-[data-look='phosphor'], [data-look='phosphor'] [data-tone]:not([data-look]) { --sky: color-mix(in oklab, var(--tone-sky) 55%, #050705); --sky-deep: #030403; --sun: color-mix(in oklab, var(--tone-air) 72%, #f2ffe6); }
-
-/* Two inks on soft paper, printed a little out of register. */
-[data-look='press'] { --paper: #f3ecdc; --chalk: #f3ead6; --display-weight: 780; --display-spacing: -0.035em; --radius-s: 2px; --radius: 3px; --radius-l: 4px; --radius-xl: 4px; }
-[data-look='press'], [data-look='press'] [data-tone]:not([data-look]) { --sky: color-mix(in oklab, var(--tone-sky) 70%, #17130f); --sky-deep: color-mix(in oklab, var(--tone-deep) 70%, #0d0a07); --sun: color-mix(in oklab, var(--tone-sun) 45%, #ff7a52); }
-
-/* The frame is always dark, so everything on it takes its dark values. */
-.sky {
-  color-scheme: dark;
-  --bg: var(--sky);
-  --surface: color-mix(in oklab, var(--sky), #000000 24%);
-  --sunken: color-mix(in oklab, var(--sky), #000000 24%);
-  --raised: color-mix(in oklab, var(--sky), #ffffff 9%);
-  color: var(--text);
-}
+[data-theme='dark'] [data-tone], [data-theme='dark'][data-tone] { --p: var(--tone-air); }
+[data-theme='light'] [data-tone], [data-theme='light'][data-tone] { --p: var(--tone-ink); }
 
 /* Larger targets where fingers are used. */
 @media (pointer: coarse) {
   :root { --control: 2.75rem; }
 }
-[data-look='phosphor'] .check { border-radius: 0; }

@@ -3,8 +3,12 @@ export type Mode = string
 
 export interface ModeInfo {
   name: Mode
+  /** One of the ready-made colours, or any other as #rrggbb. */
   tone: string
+  /** One of the drawn signs, or an emoji. */
   symbol: string
+  /** Whether other people were invited to all of it. */
+  shared?: boolean
 }
 
 export interface User {
@@ -36,6 +40,8 @@ export interface Page {
   updated_at: string
   /** Whether other people were invited to it. */
   shared?: boolean
+  /** Whether anyone with its private link can read it. */
+  linked?: boolean
 }
 
 /** A page that belongs to someone else. */
@@ -48,12 +54,66 @@ export interface SharedPage {
   owner_name: string
   created_at: string
   updated_at: string
+  shared_at: string
+  /** Until this user has opened it once. */
+  unopened: boolean
+  /** The invitation to a whole mode it came with, and the page it sits in there. */
+  mode_share_id: string | null
+  parent_page_id: string | null
+}
+
+/** A mode that belongs to someone else. */
+export interface SharedMode {
+  /** Of the invitation. */
+  id: string
+  name: string
+  tone: string
+  symbol: string
+  role: 'view' | 'edit'
+  owner_name: string
+  shared_at: string
+  unopened: boolean
 }
 
 export interface PagePerson {
   id: string
   email: string
   role: 'view' | 'edit'
+  opened_at: string | null
+}
+
+/** Something the user should hear about. Which facts are in `data` depends on the kind. */
+export interface Notification {
+  id: string
+  kind: 'invite' | 'mode_invite' | 'mode_opened' | 'opened' | 'edited' | 'deadline' | 'run_failed'
+  data: {
+    page_id?: string
+    title?: string
+    icon?: string
+    share_id?: string
+    symbol?: string
+    tone?: string
+    person?: string
+    role?: 'view' | 'edit'
+    deadline_id?: string
+    recipe_id?: string
+    name?: string
+    message?: string
+  }
+  created_at: string
+  read_at: string | null
+}
+
+export type ConnectionKind = 'discord' | 'slack' | 'zapier' | 'make' | 'ifttt' | 'n8n' | 'custom'
+/** Another website that automations can send to. Its address is a secret, so only the start of it is shown. */
+export interface Connection {
+  id: string
+  kind: ConnectionKind
+  name: string
+  address: string
+  created_at: string
+  last_used_at: string | null
+  last_error: string | null
 }
 
 /** What a private link shows. */
@@ -64,13 +124,25 @@ export interface LinkedPage {
   blocks: Omit<Block, 'id'>[]
 }
 
-export type BlockType = 'paragraph' | 'heading' | 'bulleted_list' | 'numbered_list' | 'checklist' | 'code'
+export type BlockType = 'paragraph' | 'heading' | 'bulleted_list' | 'numbered_list' | 'checklist' | 'code' | 'toggle' | 'quote' | 'callout' | 'divider' | 'table'
 
 export interface Block {
   id: string
   type: BlockType
   content: string
-  properties: { level?: 1 | 2 | 3; checked?: boolean; language?: string }
+  properties: {
+    level?: 1 | 2 | 3
+    checked?: boolean
+    language?: string
+    /** How deep it sits. A block belongs to the nearest one above that sits less deep. */
+    indent?: number
+    /** Whether a toggle shows what is inside it. */
+    open?: boolean
+    /** The sign of a callout. */
+    icon?: string
+    /** Whether the first row of a table names its columns. */
+    header?: boolean
+  }
 }
 
 export interface Task {
@@ -93,15 +165,21 @@ export interface Deadline {
   status: 'pending' | 'completed'
 }
 
-export type WidgetType = 'recent_pages' | 'pinned_pages' | 'tasks' | 'project_shortcuts' | 'deadlines'
+export type WidgetType = 'agenda' | 'capture' | 'tasks' | 'deadlines' | 'recent_pages' | 'pinned_pages' | 'project_shortcuts' | 'note' | 'links' | 'countdown' | 'progress'
+/** Columns out of six. */
+export type TileSize = 2 | 3 | 4 | 6
 
 export interface Widget {
   id: string
   type: WidgetType
   title: string
   enabled: boolean
-  settings: { limit?: number; mode?: 'all' | Mode; showCompleted?: boolean }
+  settings: { limit?: number; mode?: 'all' | Mode; showCompleted?: boolean; size?: TileSize; tone?: string; text?: string; date?: string; country?: string; links?: { title: string; url: string }[] }
 }
+
+/** A day with a name. `note` says where it holds, or that its date may change. */
+export interface Holiday { date: string; name: string; public: boolean; note: string }
+export interface Holidays { country: string | null; countries: { code: string; name: string }[]; days: Holiday[] }
 
 export interface DashboardLayout {
   widgets: Widget[]
@@ -125,6 +203,8 @@ export interface InterfaceSettings {
 
 export type ActionId =
   | 'page:create'
+  | 'page:append'
+  | 'web:send'
   | 'page:pin'
   | 'task:create-deadline'
   | 'task:add-checklist-item'
@@ -144,14 +224,16 @@ export interface RecipeCondition {
   value?: string | number
 }
 
-export type RunStatus = 'running' | 'success' | 'failed' | 'stopped'
+export type RunStatus = 'queued' | 'running' | 'success' | 'failed' | 'stopped'
+
+export type TriggerType = 'manual' | 'scheduled' | 'webhook'
 
 export interface RecipeDraft {
   name: string
   description: string
   mode: Mode
   enabled: boolean
-  trigger_type: 'manual' | 'scheduled'
+  trigger_type: TriggerType
   trigger_config: { schedule_time?: string; days?: string[] }
   conditions: RecipeCondition[]
   actions: RecipeStep[]
@@ -164,6 +246,8 @@ export interface Recipe extends RecipeDraft {
   last_run_status?: RunStatus | null
   last_run_started_at?: string | null
   last_run_error?: string | null
+  /** The secret end of the address other websites call to run it. */
+  hook_token?: string | null
 }
 
 export interface StepResult {
@@ -180,7 +264,7 @@ export interface RecipeRun {
   recipe_id: string
   recipe_name?: string
   status: RunStatus
-  trigger_type: 'manual' | 'scheduled'
+  trigger_type: TriggerType
   started_at: string
   finished_at: string | null
   duration_ms: number
@@ -279,4 +363,6 @@ export interface Bootstrap {
   recipes: Recipe[]
   modes: ModeInfo[]
   shared: SharedPage[]
+  sharedModes: SharedMode[]
+  notifications: Notification[]
 }

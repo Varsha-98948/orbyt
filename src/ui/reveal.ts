@@ -1,4 +1,5 @@
 import { flushSync } from 'react-dom'
+import { markDone } from '../state/firstSteps'
 import { setLook, setTheme, themeStore, lookStore, type Look, type Theme } from '../state/ui'
 import { actions, workspaceStore } from '../state/workspace'
 import { still } from './motion'
@@ -39,7 +40,10 @@ function cutShort(press: PointerEvent) {
   }, { once: true })
 }
 
-export const changeLook = (look: Look, from?: Element | null) => { if (look !== lookStore.get()) reveal(() => setLook(look), from) }
+export const changeLook = (look: Look, from?: Element | null) => {
+  markDone('look')
+  if (look !== lookStore.get()) reveal(() => setLook(look), from)
+}
 export const changeTheme = (theme: Theme, from?: Element | null) => { if (theme !== themeStore.get()) reveal(() => setTheme(theme), from) }
 export const switchMode = (name: string, from?: Element | null) => {
   if (name !== workspaceStore.get().settings.active_mode) reveal(() => void actions.setMode(name), from)

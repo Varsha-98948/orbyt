@@ -43,6 +43,11 @@ it('the restricted role is enough for everything the server does', async () => {
   await ok('POST', '/modes', { name: 'College', tone: 'teal', symbol: 'star' });
   await ok('PATCH', '/modes/College', { name: 'Campus' });
   await ok('PUT', '/modes', { order: ['Campus', 'Personal'] });
+  const mode = await ok('POST', '/modes/Campus/share/people', { email: 'friend@example.com', role: 'edit' });
+  await ok('DELETE', `/modes/Campus/share/people/${mode.people[0].id}`);
+  await ok('POST', '/modes/Campus/share/people', { email: 'friend@example.com' });
+  await ok('GET', '/notifications');
+  await ok('GET', '/holidays?year=2030');
   await ok('DELETE', '/modes/Campus');
   const { token } = await ok('POST', `/pages/${page.id}/share/link`);
   expect((await h.call(null, 'GET', `/api/shared/${token}`)).status).toBe(200);

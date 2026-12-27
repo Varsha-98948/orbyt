@@ -89,10 +89,10 @@ export function NewTaskDialog({ onClose, pageId }: { onClose: () => void; pageId
   )
 }
 
-export function DeadlineDialog({ onClose, deadline }: { onClose: () => void; deadline?: Deadline }) {
+export function DeadlineDialog({ onClose, deadline, date }: { onClose: () => void; deadline?: Deadline; date?: string }) {
   const { settings } = useWorkspace()
   const [title, setTitle] = useState(deadline?.title ?? '')
-  const [due, setDue] = useState(deadline?.due_date ?? '')
+  const [due, setDue] = useState(deadline?.due_date ?? date ?? '')
   const [mode, setMode] = useState<Mode>(deadline?.mode ?? settings.active_mode)
   const { busy, error, setError, run } = useAction()
   const save = async () => {

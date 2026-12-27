@@ -31,6 +31,18 @@ export const RECIPE_TEMPLATES: RecipeDraft[] = [
       { action_id: 'task:create-deadline', params: { title: 'Architecture sign-off', due_date: '+7d', mode: 'Projects' } },
     ],
   },
+  {
+    name: 'Catch anything',
+    description: 'Turns whatever a form, phone shortcut or other website sends into a page.',
+    mode: 'Personal', enabled: true, trigger_type: 'webhook', trigger_config: {}, conditions: [], failure_policy: 'stop',
+    actions: [{ action_id: 'page:create', params: { title: '{{title}}', mode: 'Personal', icon: '📥', initial_content: '{{text}}' } }],
+  },
+  {
+    name: 'Good morning, group chat',
+    description: 'Says hello in Discord or Slack every weekday at 08:00. Connect one of them first.',
+    mode: 'Personal', enabled: true, trigger_type: 'scheduled', trigger_config: { schedule_time: '08:00', days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] }, conditions: [], failure_policy: 'stop',
+    actions: [{ action_id: 'web:send', params: { connection_id: '', message: 'Happy {{weekday}}! What is everyone working on?' } }],
+  },
 ]
 
 /** The same recipe for someone whose modes have other names. */

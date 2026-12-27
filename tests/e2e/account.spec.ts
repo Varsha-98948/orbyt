@@ -8,7 +8,8 @@ plain('a visitor without a session sees the sign-in screen and gets nothing from
 })
 
 test('sign up, reload, sign out and sign in again', async ({ page, email }) => {
-  await page.getByRole('button', { name: 'I’m ready' }).click()
+  await page.getByRole('button', { name: /^Getting started/ }).click()
+  await page.getByRole('button', { name: 'Hide this' }).click()
   await expect(page.getByRole('heading', { name: 'Welcome to Orbyt' })).toBeHidden()
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Tasks' })).toBeVisible()
@@ -112,7 +113,7 @@ test('one person cannot open another person’s page', async ({ page, email, bro
   await other.goto(url)
   await expect(other.getByRole('heading', { name: 'This page isn’t available' })).toBeVisible()
   await other.keyboard.press('Control+k')
-  await other.getByRole('combobox').fill('secret')
+  await other.getByRole('dialog').getByRole('combobox').fill('secret')
   await expect(other.getByText('Nothing matches “secret”', { exact: false })).toBeVisible()
 })
 

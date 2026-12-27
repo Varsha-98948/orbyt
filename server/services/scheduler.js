@@ -1,4 +1,5 @@
 import { describeError } from '../lib/http.js';
+import { createSender } from '../lib/outbound.js';
 import { isTimeZone } from '../lib/dates.js';
 import { executeRun, nextRunFor, recoverStaleRuns } from './recipes.js';
 import { purgeExpiredTrash } from './pages.js';
@@ -16,9 +17,10 @@ const DAY_MS = 24 * 60 * 60_000;
  * @param {import('../lib/db.js').Db} options.db
  * @param {ReturnType<typeof import('../lib/http.js').createLogger>} options.logger
  * @param {() => Date} [options.now]
+ * @param {ReturnType<typeof createSender>} [options.send] Posts to other websites.
  * @param {number} [options.maxSleepMs] Longest wait before looking again, for changes made by other instances.
  */
-export function createScheduler({ db, logger, now = () => new Date(), maxSleepMs = 30 * 60_000 }) {
+export function createScheduler({ db, logger, now = () => new Date(), send = createSender(), maxSleepMs = 30 * 60_000 }) {
   let timer = null;
   let running = null;
   let again = false;
@@ -28,7 +30,7 @@ export function createScheduler({ db, logger, now = () => new Date(), maxSleepMs
   async function runOne(run, recipe) {
     const timezone = isTimeZone(recipe.timezone) ? recipe.timezone : 'UTC';
     try {
-      const result = await executeRun(db, { run, recipe, timezone, now });
+      const result = await executeRun(db, { run, recipe, timezone, now, send });
       logger.info('scheduled run finished', { runId: run.id, recipeId: recipe.id, status: result.status, attempt: run.attempt });
     } catch (err) {
       // The run keeps its "running" state and is recovered once its heartbeat goes stale.
@@ -36,16 +38,17 @@ export function createScheduler({ db, logger, now = () => new Date(), maxSleepMs
     }
   }
 
-  async function resumeRetries() {
+  /** Takes runs that wait for another try, and calls from other websites, one per recipe in the order they came. */
+  async function resumeWaiting() {
     const runs = await db.query(
       `UPDATE public.workspace_recipe_runs
-       SET status = 'running', attempt = attempt + 1, retry_at = NULL, finished_at = NULL, error_message = NULL, heartbeat_at = NOW()
+       SET status = 'running', attempt = CASE WHEN status = 'queued' THEN attempt ELSE attempt + 1 END, retry_at = NULL, finished_at = NULL, error_message = NULL, heartbeat_at = NOW()
        WHERE id IN (
          SELECT r.id FROM public.workspace_recipe_runs r
-         WHERE r.retry_at <= $1 AND NOT EXISTS (
+         WHERE (r.retry_at <= $1 OR r.status = 'queued') AND NOT EXISTS (
            SELECT 1 FROM public.workspace_recipe_runs a WHERE a.recipe_id = r.recipe_id AND a.status = 'running')
-           AND r.id = (SELECT f.id FROM public.workspace_recipe_runs f WHERE f.recipe_id = r.recipe_id AND f.retry_at <= $1
-                       ORDER BY f.retry_at, f.id LIMIT 1)
+           AND r.id = (SELECT f.id FROM public.workspace_recipe_runs f WHERE f.recipe_id = r.recipe_id AND (f.retry_at <= $1 OR f.status = 'queued')
+                       ORDER BY f.created_at, f.id LIMIT 1)
          LIMIT 10 FOR UPDATE SKIP LOCKED)
        RETURNING *`,
       [now().toISOString()]
@@ -120,13 +123,14 @@ export function createScheduler({ db, logger, now = () => new Date(), maxSleepMs
     await recoverStaleRuns(db);
     let started = 0;
     for (let pass = 0; pass < 10; pass++) {
-      const n = (await resumeRetries()) + (await runDue());
+      const n = (await resumeWaiting()) + (await runDue());
       started += n;
       if (!n) break;
     }
     if (now().getTime() - lastCleanup > DAY_MS) {
       lastCleanup = now().getTime();
       const removed = await purgeExpiredTrash(db);
+      await db.query(`DELETE FROM public.workspace_recipe_runs WHERE trigger_type = 'webhook' AND finished_at < NOW() - INTERVAL '30 days' AND retry_at IS NULL`);
       if (removed.length) logger.info('expired trash removed', { pages: removed.length });
     }
     return started;

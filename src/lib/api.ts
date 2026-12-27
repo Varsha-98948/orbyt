@@ -1,12 +1,15 @@
 import { request, type RequestOptions } from './http'
 import type {
-  Analytics, Backlink, Block, Bootstrap, DashboardLayout, Deadline, InterfaceSettings, Interpretation, LinkedPage, Mode, ModeInfo, Page, PageGraph,
-  PageLink, PagePerson, Recipe, RecipeDraft, RecipeRun, Revision, SearchResult, SharedPage, SidebarSection, StepResult, Task, TrashedPage, Workspace,
+  Analytics, Backlink, Block, Bootstrap, Connection, ConnectionKind, DashboardLayout, Deadline, Holidays, InterfaceSettings, Interpretation, LinkedPage, Mode, ModeInfo, Notification, Page, PageGraph,
+  PageLink, PagePerson, Recipe, RecipeDraft, RecipeRun, Revision, SearchResult, SharedMode, SharedPage, SidebarSection, StepResult, Task, TrashedPage, Workspace,
 } from './types'
 
 const get = <T>(path: string, options?: RequestOptions) => request<T>(`/api/workspace${path}`, options)
 const send = <T>(method: string, path: string, body: unknown = {}, options?: RequestOptions) =>
   request<T>(`/api/workspace${path}`, { ...options, method, body })
+
+export type Shareable = { pageId: string } | { mode: Mode }
+const shareOf = (thing: Shareable) => ('mode' in thing ? `/modes/${encodeURIComponent(thing.mode)}` : `/pages/${thing.pageId}`)
 
 export const api = {
   bootstrap: () => get<Bootstrap>(`/bootstrap?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`),
@@ -29,10 +32,10 @@ export const api = {
 
   pages: {
     list: () => get<{ pages: Page[] }>('/pages'),
-    create: (page: { id?: string; title: string; mode: Mode; icon?: string; parent_page_id?: string | null; initialBlocks?: Omit<Block, 'id'>[] }) =>
+    create: (page: { id?: string; title: string; mode?: Mode; mode_share_id?: string; icon?: string; parent_page_id?: string | null; initialBlocks?: Omit<Block, 'id'>[] }) =>
       send<{ page: Page }>('POST', '/pages', page),
     update: (id: string, changes: Partial<Pick<Page, 'title' | 'icon' | 'mode' | 'parent_page_id' | 'pinned'>>, options?: RequestOptions) =>
-      send<{ page: Page }>('PATCH', `/pages/${id}`, changes, options),
+      send<{ page: Page; alsoMoved?: string[] }>('PATCH', `/pages/${id}`, changes, options),
     pin: (id: string, pinned: boolean) => send<{ page: Page }>('PATCH', `/pages/${id}/pin`, { pinned }),
     trash: (id: string) => send<{ deletedIds: string[] }>('DELETE', `/pages/${id}`),
     blocks: (id: string) => get<{ blocks: Block[]; revision: number; title: string }>(`/pages/${id}/blocks`),
@@ -54,15 +57,36 @@ export const api = {
   },
 
   sharing: {
-    withMe: () => get<{ shared: SharedPage[] }>('/shared'),
+    withMe: () => get<{ shared: SharedPage[]; sharedModes: SharedMode[] }>('/shared'),
+    leaveMode: (id: string) => send('DELETE', `/shared-modes/${id}`),
+    /** Who can open a page, or a whole mode. */
+    people: (thing: Shareable, signal?: AbortSignal) => get<{ token?: string | null; people: PagePerson[] }>(`${shareOf(thing)}/share`, { signal }),
     leave: (id: string) => send('DELETE', `/shared/${id}`),
-    get: (id: string, signal?: AbortSignal) => get<{ token: string | null; people: PagePerson[] }>(`/pages/${id}/share`, { signal }),
     openLink: (id: string) => send<{ token: string }>('POST', `/pages/${id}/share/link`),
     closeLink: (id: string) => send('DELETE', `/pages/${id}/share/link`),
-    invite: (id: string, email: string, role: PagePerson['role']) => send<{ people: PagePerson[] }>('POST', `/pages/${id}/share/people`, { email, role }),
-    remove: (id: string, personId: string) => send<{ people: PagePerson[] }>('DELETE', `/pages/${id}/share/people/${personId}`),
+    invite: (thing: Shareable, email: string, role: PagePerson['role']) => send<{ people: PagePerson[] }>('POST', `${shareOf(thing)}/share/people`, { email, role }),
+    remove: (thing: Shareable, personId: string) => send<{ people: PagePerson[] }>('DELETE', `${shareOf(thing)}/share/people/${personId}`),
     /** Works for anyone who has the link, signed in or not. */
     linked: (token: string, signal?: AbortSignal) => request<{ page: LinkedPage }>(`/api/shared/${encodeURIComponent(token)}`, { signal, anonymous: true }),
+  },
+
+  notifications: {
+    list: () => get<{ notifications: Notification[] }>('/notifications'),
+    /** All of them when no ids are given. */
+    read: (ids?: string[]) => send('POST', '/notifications/read', ids ? { ids } : {}),
+    /** Removes the ones that have been read. */
+    clear: () => send('DELETE', '/notifications'),
+  },
+
+  holidays: (year: number, country?: string) => get<Holidays>(`/holidays?year=${year}${country ? `&country=${country}` : ''}`),
+  connections: {
+    list: (signal?: AbortSignal) => get<{ connections: Connection[]; calendar: string | null }>('/connections', { signal }),
+    create: (connection: { kind: ConnectionKind; name: string; url: string }) => send<{ connection: Connection }>('POST', '/connections', connection),
+    update: (id: string, changes: { name?: string; url?: string }) => send<{ connection: Connection }>('PATCH', `/connections/${id}`, changes),
+    remove: (id: string) => send('DELETE', `/connections/${id}`),
+    test: (id: string) => send<{ connections: Connection[] }>('POST', `/connections/${id}/test`),
+    openCalendar: () => send<{ calendar: string }>('POST', '/calendar'),
+    closeCalendar: () => send('DELETE', '/calendar'),
   },
 
   trash: {
@@ -103,6 +127,8 @@ export const api = {
     update: (id: string, changes: Partial<RecipeDraft>) => send<{ recipe: Recipe }>('PATCH', `/recipes/${id}`, changes),
     duplicate: (id: string) => send<{ recipe: Recipe }>('POST', `/recipes/${id}/duplicate`),
     remove: (id: string) => send('DELETE', `/recipes/${id}`),
+    /** A new address for other websites to call. The old one stops working. */
+    newHook: (id: string) => send<{ hook_token: string }>('POST', `/recipes/${id}/hook`),
     run: (id: string) => send<{ run: RecipeRun; success: boolean; stopped: boolean; message?: string; stepResults: StepResult[] }>('POST', `/recipes/${id}/run`),
     runs: (signal?: AbortSignal) => get<{ runs: RecipeRun[] }>('/recipe-runs', { signal }),
   },

@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom'
    works: with reduced motion, or without a pointer, the same result arrives without the journey. */
 
 const query = (q: string) => (typeof matchMedia === 'function' ? matchMedia(q) : null)
-export const still = () => query('(prefers-reduced-motion: reduce)')?.matches ?? true
+export const still = () => (query('(prefers-reduced-motion: reduce)')?.matches ?? true) || document.documentElement.dataset.motion === 'none'
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
 /** Slides one pill under whichever choice is selected. Put `<i className="glide" />` first in the container. */
@@ -22,9 +22,11 @@ export function useGlide<T extends HTMLElement>(selected: string) {
       return
     }
     const from = box.getBoundingClientRect()
-    pill.style.translate = `${to.left - from.left + box.scrollLeft - box.clientLeft}px ${to.top - from.top + box.scrollTop - box.clientTop}px`
-    pill.style.width = `${to.width}px`
-    pill.style.height = `${to.height}px`
+    // The app is drawn a little smaller while a sheet is open.
+    const k = box.offsetWidth ? from.width / box.offsetWidth : 1
+    pill.style.translate = `${(to.left - from.left) / k + box.scrollLeft - box.clientLeft}px ${(to.top - from.top) / k + box.scrollTop - box.clientTop}px`
+    pill.style.width = `${to.width / k}px`
+    pill.style.height = `${to.height / k}px`
     // It appears in place the first time and travels from then on.
     if (pill.classList.contains('is-on')) pill.classList.add('is-moving')
     pill.classList.add('is-on')
@@ -245,47 +247,4 @@ export function moved<T>(list: T[], from: number, to: number): T[] {
   const next = [...list]
   next.splice(to, 0, ...next.splice(from, 1))
   return next
-}
-
-/** On phones a dialog is a sheet that can be pulled down by its head. */
-export function useSheetDrag(ref: RefObject<HTMLDialogElement | null>, close: () => void, enabled: boolean) {
-  return useCallback((e: ReactPointerEvent<HTMLElement>) => {
-    const sheet = ref.current
-    if (!enabled || !sheet || e.button !== 0 || !query('(max-width: 40rem)')?.matches || (e.target as Element).closest('button, input, select, textarea, a')) return
-    const startY = e.clientY
-    let dy = 0
-    let speed = 0
-    let at = e.timeStamp
-    const move = (ev: PointerEvent) => {
-      if (ev.pointerId !== e.pointerId) return
-      const next = ev.clientY - startY
-      speed = (next - dy) / Math.max(1, ev.timeStamp - at)
-      at = ev.timeStamp
-      dy = next
-      // Upwards it only gives a little.
-      sheet.style.translate = `0 ${dy > 0 ? dy : dy / 6}px`
-    }
-    const done = (ev: PointerEvent) => {
-      if (ev.pointerId !== e.pointerId) return
-      removeEventListener('pointermove', move)
-      removeEventListener('pointerup', done)
-      removeEventListener('pointercancel', done)
-      const away = ev.type === 'pointerup' && (dy > 120 || (dy > 24 && speed > 0.6))
-      const from = sheet.style.translate || '0 0'
-      if (still()) {
-        sheet.style.translate = ''
-        if (away) close()
-        return
-      }
-      if (away) {
-        sheet.animate([{ translate: from }, { translate: '0 100%' }], { duration: 200, easing: 'ease-in', fill: 'forwards' }).finished.then(close, close)
-        return
-      }
-      sheet.style.translate = ''
-      if (dy) sheet.animate([{ translate: from }, { translate: '0 0' }], { duration: 480, easing: getComputedStyle(sheet).getPropertyValue('--spring') || EASE })
-    }
-    addEventListener('pointermove', move)
-    addEventListener('pointerup', done)
-    addEventListener('pointercancel', done)
-  }, [ref, close, enabled])
 }

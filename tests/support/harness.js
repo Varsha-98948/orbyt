@@ -1,10 +1,14 @@
 import http from 'node:http';
 import { createApi } from '../../server/app.js';
 import { createAuthenticator } from '../../server/lib/auth.js';
+import { createHolidays } from '../../server/services/holidays.js';
 import { startLocalStack } from '../../dev/local-stack.js';
 
+/** Tests never ask the internet for holidays. */
+const NO_HOLIDAYS = createHolidays({ fetchCalendar: async () => 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n' });
+
 /** Starts the real API over the local stack: real Postgres, real auth server, real HTTP. */
-export async function startHarness({ limits = { perUser: 1e6, perClient: 1e6 }, stack: stackOptions, wrapDb = (db) => db, scheduler } = {}) {
+export async function startHarness({ limits = { perUser: 1e6, perClient: 1e6 }, stack: stackOptions, wrapDb = (db) => db, scheduler, send, holidays = NO_HOLIDAYS } = {}) {
   const stack = await startLocalStack({ environment: 'test', ...stackOptions });
   const logs = [];
   const logger = {
@@ -19,6 +23,8 @@ export async function startHarness({ limits = { perUser: 1e6, perClient: 1e6 }, 
     logger,
     limits,
     scheduler,
+    ...(send ? { send } : {}),
+    holidays,
     now: () => clock.now ?? new Date(),
     authenticate: createAuthenticator({ db, jwksUrl: stack.jwksUrl, issuer: stack.authOrigin }),
   });

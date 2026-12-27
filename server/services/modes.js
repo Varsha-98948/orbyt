@@ -1,5 +1,5 @@
 import { HttpError, badRequest, notFound } from '../lib/http.js';
-import { mode, oneOf } from '../lib/validate.js';
+import { emoji, mode } from '../lib/validate.js';
 
 /**
  * A mode belongs to one user and is known by its name. Tables that point at a mode follow a
@@ -9,10 +9,12 @@ import { mode, oneOf } from '../lib/validate.js';
 /** Always there, and where the contents of a deleted mode go. */
 export const HOME_MODE = 'Personal';
 export const MAX_MODES = 12;
+/** Ready-made colours and signs. Anyone can also use a colour of their own, as #rrggbb, or any emoji. */
 export const TONES = ['indigo', 'rose', 'amber', 'green', 'violet', 'teal', 'coral', 'sky', 'lime', 'silver'];
 export const SYMBOLS = ['bands', 'crescent', 'ring', 'moon', 'star', 'comet', 'twins', 'burst', 'eclipse', 'orbit'];
 
-export const MODES_QUERY = 'SELECT name, tone, symbol FROM public.workspace_modes WHERE user_id = $1 ORDER BY position, created_at, name';
+export const MODES_QUERY = `SELECT name, tone, symbol, EXISTS (SELECT 1 FROM public.workspace_mode_members s WHERE s.user_id = m.user_id AND s.mode = m.name) AS shared
+  FROM public.workspace_modes m WHERE user_id = $1 ORDER BY position, created_at, name`;
 export const listModes = (db, userId) => db.query(MODES_QUERY, [userId]);
 
 export const ADD_HOME_MODE = `
@@ -34,6 +36,25 @@ export async function modeOrHome(db, userId, wanted) {
   return rows.length ? wanted : HOME_MODE;
 }
 
+export function tone(value) {
+  if (TONES.includes(value)) return value;
+  if (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) return value.toLowerCase();
+  throw badRequest('That colour is not valid.');
+}
+function symbol(value) {
+  if (SYMBOLS.includes(value)) return value;
+  const picked = emoji(value);
+  if (!picked) throw badRequest('Pick a symbol or an emoji for the mode.');
+  return picked;
+}
+
+/** The app has a space of its own called this. */
+function freeName(value) {
+  const name = mode(value);
+  if (name.toLowerCase() === 'shared') throw badRequest('“Shared” is already the place for pages people share with you. Choose another name.');
+  return name;
+}
+
 /** @param {any} err */
 function nameTaken(err) {
   if (err?.code === '23505') return badRequest('You already have a mode with that name.', 'mode_exists');
@@ -41,15 +62,14 @@ function nameTaken(err) {
 }
 
 export async function createMode(db, userId, body) {
-  const name = mode(body.name);
-  const tone = oneOf(body.tone, TONES, 'Colour');
-  const symbol = oneOf(body.symbol, SYMBOLS, 'Symbol');
+  const name = freeName(body.name);
+  const style = [tone(body.tone), symbol(body.symbol)];
   try {
     const rows = await db.query(
       `INSERT INTO public.workspace_modes (user_id, name, tone, symbol, position)
        SELECT $1, $2, $3, $4, COALESCE(MAX(position), 0) + 1 FROM public.workspace_modes WHERE user_id = $1
        HAVING COUNT(*) < ${MAX_MODES} RETURNING name`,
-      [userId, name, tone, symbol]
+      [userId, name, ...style]
     );
     if (!rows.length) throw new HttpError(400, 'mode_limit', `You can have up to ${MAX_MODES} modes.`);
   } catch (err) {
@@ -87,13 +107,12 @@ function renameInside(userId, from, to) {
 export async function updateMode(db, userId, current, body) {
   const [row] = await db.query('SELECT name, tone, symbol FROM public.workspace_modes WHERE user_id = $1 AND name = $2', [userId, current]);
   if (!row) throw notFound('Mode');
-  const name = body.name === undefined ? row.name : mode(body.name);
+  const name = body.name === undefined || body.name === row.name ? row.name : freeName(body.name);
   if (current === HOME_MODE && name !== HOME_MODE) throw badRequest('Personal keeps its name. You can change its colour and symbol.');
-  const tone = body.tone === undefined ? row.tone : oneOf(body.tone, TONES, 'Colour');
-  const symbol = body.symbol === undefined ? row.symbol : oneOf(body.symbol, SYMBOLS, 'Symbol');
+  const style = [body.tone === undefined ? row.tone : tone(body.tone), body.symbol === undefined ? row.symbol : symbol(body.symbol)];
   try {
     await db.transaction([
-      { text: 'UPDATE public.workspace_modes SET name = $3, tone = $4, symbol = $5 WHERE user_id = $1 AND name = $2', params: [userId, current, name, tone, symbol] },
+      { text: 'UPDATE public.workspace_modes SET name = $3, tone = $4, symbol = $5 WHERE user_id = $1 AND name = $2', params: [userId, current, name, ...style] },
       ...(name === current ? [] : renameInside(userId, current, name)),
     ]);
   } catch (err) {
@@ -113,6 +132,12 @@ export async function deleteMode(db, userId, name) {
     move('workspace_pages', 'mode'), move('workspace_deadlines', 'mode'), move('workspace_recipes', 'mode'),
     move('workspace_interface_settings', 'active_mode'),
     ...renameInside(userId, name, HOME_MODE),
+    // Friends lose the mode, so the invitation leaves their news too.
+    {
+      text: `DELETE FROM public.workspace_notifications n USING public.workspace_mode_members m
+             WHERE m.user_id = $1 AND m.mode = $2 AND n.once = 'mode_invite:' || m.id`,
+      params: [userId, name],
+    },
     { text: 'DELETE FROM public.workspace_modes WHERE user_id = $1 AND name = $2', params: [userId, name] },
   ]);
   return listModes(db, userId);

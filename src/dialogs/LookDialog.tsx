@@ -1,6 +1,7 @@
 import { Dialog } from '../ui/Dialog'
-import { LookPicker } from '../ui/LookPicker'
+import { Studio, StudioTools } from '../ui/Studio'
 
-export default function LookDialog({ onClose }: { onClose: () => void }) {
-  return <Dialog wide lightDismiss title="Themes" description="Each one works in dark and light, and takes its colours from the mode you are in." onClose={onClose}><LookPicker /></Dialog>
+/** Stands to the side, so the app shows every change as it is made. */
+export default function LookDialog({ onClose, part }: { onClose: () => void; part?: 'theme' | 'colour' | 'type' | 'layout' | 'saved' }) {
+  return <Dialog className="dialog-side" lightDismiss title="Make it yours" onClose={onClose} footer={<StudioTools />}><Studio start={part} /></Dialog>
 }

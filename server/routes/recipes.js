@@ -1,12 +1,14 @@
-import { HttpError, notFound } from '../lib/http.js';
+import { HttpError, badRequest, notFound } from '../lib/http.js';
 import { getWorkspace } from '../services/workspace.js';
 import { requireModes } from '../services/modes.js';
-import { MAX_SCHEDULED_RECIPES, executeRun, modesIn, nextRunFor, startManualRun, validateRecipe } from '../services/recipes.js';
+import { newToken } from '../services/connections.js';
+import { MAX_UNATTENDED_RECIPES, connectionsIn, executeRun, modesIn, nextRunFor, startManualRun, validateRecipe } from '../services/recipes.js';
 
 export const RECIPES_QUERY = `
-  SELECT r.*, run.id AS last_run_id, run.status AS last_run_status, run.started_at AS last_run_started_at,
+  SELECT r.*, CASE WHEN r.trigger_type = 'webhook' THEN h.token END AS hook_token, run.id AS last_run_id, run.status AS last_run_status, run.started_at AS last_run_started_at,
          run.finished_at AS last_run_finished_at, run.duration_ms AS last_run_duration_ms, run.error_message AS last_run_error
   FROM public.workspace_recipes r
+  LEFT JOIN public.workspace_recipe_hooks h ON h.recipe_id = r.id
   LEFT JOIN LATERAL (
     SELECT * FROM public.workspace_recipe_runs x WHERE x.recipe_id = r.id ORDER BY x.started_at DESC LIMIT 1
   ) run ON TRUE
@@ -21,14 +23,33 @@ async function requireRecipe(db, userId, id) {
   return recipe;
 }
 
-async function checkScheduleLimit(db, userId, recipe, exceptId = null) {
-  if (!recipe.enabled || recipe.trigger_type !== 'scheduled') return;
+/** A step can only send to a website the user has connected. */
+async function requireConnections(db, userId, recipe) {
+  const wanted = connectionsIn(recipe);
+  if (!wanted.length) return;
+  const rows = await db.query('SELECT id FROM public.workspace_connections WHERE user_id = $1 AND id = ANY($2::uuid[])', [userId, wanted]);
+  if (wanted.some((id) => !rows.some((r) => r.id === id))) throw badRequest('That connection isn’t there any more. Choose another one.', 'unknown_connection');
+}
+
+/** Gives a recipe that other websites start its private address. */
+async function withHook(db, recipe) {
+  if (recipe.trigger_type !== 'webhook') return recipe;
+  const [{ token }] = await db.query(
+    `INSERT INTO public.workspace_recipe_hooks (recipe_id, token) VALUES ($1, $2)
+     ON CONFLICT (recipe_id) DO UPDATE SET token = public.workspace_recipe_hooks.token RETURNING token`,
+    [recipe.id, newToken()]
+  );
+  return { ...recipe, hook_token: token };
+}
+
+async function checkLimit(db, userId, recipe, exceptId = null) {
+  if (!recipe.enabled || recipe.trigger_type === 'manual') return;
   const [{ n }] = await db.query(
     `SELECT COUNT(*)::int AS n FROM public.workspace_recipes
-     WHERE user_id = $1 AND enabled AND trigger_type = 'scheduled' AND ($2::uuid IS NULL OR id <> $2::uuid)`,
-    [userId, exceptId]
+     WHERE user_id = $1 AND enabled AND trigger_type = $3 AND ($2::uuid IS NULL OR id <> $2::uuid)`,
+    [userId, exceptId, recipe.trigger_type]
   );
-  if (n >= MAX_SCHEDULED_RECIPES) throw new HttpError(400, 'schedule_limit', `You can have up to ${MAX_SCHEDULED_RECIPES} active scheduled recipes.`);
+  if (n >= MAX_UNATTENDED_RECIPES) throw new HttpError(400, 'schedule_limit', `You can have up to ${MAX_UNATTENDED_RECIPES} active recipes that ${recipe.trigger_type === 'scheduled' ? 'run on a schedule' : 'are started by other websites'}.`);
 }
 
 /** Recalculates every upcoming run after the user's time zone changes. */
@@ -48,7 +69,7 @@ export function recipeRoutes(router) {
 
   const insert = async ({ db, user, scheduler, now }, recipe) => {
     const ws = await getWorkspace(db, user.id);
-    await checkScheduleLimit(db, user.id, recipe);
+    await checkLimit(db, user.id, recipe);
     const [row] = await db.query(
       `INSERT INTO public.workspace_recipes
          (workspace_id, user_id, name, description, mode, enabled, trigger_type, trigger_config, conditions, actions, failure_policy, next_run_at)
@@ -59,12 +80,13 @@ export function recipeRoutes(router) {
       ]
     );
     scheduler?.wake();
-    return { status: 201, recipe: row };
+    return { status: 201, recipe: await withHook(db, row) };
   };
 
   router.add('POST', '/api/workspace/recipes', async (ctx) => {
     const recipe = validateRecipe(await ctx.body());
     await requireModes(ctx.db, ctx.user.id, modesIn(recipe));
+    await requireConnections(ctx.db, ctx.user.id, recipe);
     return insert(ctx, recipe);
   });
 
@@ -81,8 +103,11 @@ export function recipeRoutes(router) {
     // Switching a recipe off must always work, even if its steps no longer pass validation.
     const off = keys.length === 1 && b.enabled === false;
     const recipe = off ? { ...current, enabled: false } : validateRecipe({ ...current, ...b });
-    if (!off) await requireModes(db, user.id, modesIn(recipe));
-    await checkScheduleLimit(db, user.id, recipe, current.id);
+    if (!off) {
+      await requireModes(db, user.id, modesIn(recipe));
+      await requireConnections(db, user.id, recipe);
+    }
+    await checkLimit(db, user.id, recipe, current.id);
     const { timezone } = await getWorkspace(db, user.id);
     const [row] = await db.query(
       `UPDATE public.workspace_recipes SET name = $3, description = $4, mode = $5, enabled = $6, trigger_type = $7, trigger_config = $8::jsonb,
@@ -95,8 +120,25 @@ export function recipeRoutes(router) {
     );
     if (!row) throw notFound('Recipe');
     if (!recipe.enabled) await db.query('UPDATE public.workspace_recipe_runs SET retry_at = NULL WHERE recipe_id = $1 AND retry_at IS NOT NULL', [params.id]);
+    if (!recipe.enabled || recipe.trigger_type !== 'webhook') {
+      await db.query(
+        `UPDATE public.workspace_recipe_runs SET status = 'stopped', finished_at = NOW(), error_message = 'Turned off before it could run.' WHERE recipe_id = $1 AND status = 'queued'`,
+        [params.id]
+      );
+    }
     scheduler?.wake();
-    return { recipe: row };
+    return { recipe: await withHook(db, row) };
+  });
+
+  // A new address, for when the old one has got into the wrong hands.
+  router.add('POST', '/api/workspace/recipes/:id/hook', async ({ db, user, params }) => {
+    const recipe = await requireRecipe(db, user.id, params.id);
+    if (recipe.trigger_type !== 'webhook') throw badRequest('This recipe isn’t started by another website.');
+    const [{ token }] = await db.query(
+      'INSERT INTO public.workspace_recipe_hooks (recipe_id, token) VALUES ($1, $2) ON CONFLICT (recipe_id) DO UPDATE SET token = EXCLUDED.token RETURNING token',
+      [recipe.id, newToken()]
+    );
+    return { hook_token: token };
   });
 
   router.add('DELETE', '/api/workspace/recipes/:id', async ({ db, user, params }) => {
@@ -105,11 +147,13 @@ export function recipeRoutes(router) {
     return { deletedId: params.id };
   });
 
-  router.add('POST', '/api/workspace/recipes/:id/run', async ({ db, user, params, now }) => {
+  router.add('POST', '/api/workspace/recipes/:id/run', async ({ db, user, params, now, send, scheduler }) => {
     const recipe = await requireRecipe(db, user.id, params.id);
     if (!recipe.enabled) throw new HttpError(400, 'recipe_disabled', 'Turn this recipe on before running it.');
     const { timezone } = await getWorkspace(db, user.id);
-    const run = await executeRun(db, { run: await startManualRun(db, recipe), recipe, timezone, now });
+    const run = await executeRun(db, { run: await startManualRun(db, recipe), recipe, timezone, now, send });
+    // Calls that arrived meanwhile were waiting for this run.
+    if (recipe.trigger_type === 'webhook') scheduler?.wake();
     return {
       run, success: run.status === 'success', stopped: run.status === 'stopped', message: run.error_message ?? undefined, stepResults: run.step_results,
     };

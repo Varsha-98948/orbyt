@@ -1,5 +1,5 @@
 import { CornerDownRight, Ellipsis, FilePlus2, Pin, PinOff, RotateCcw, Search, Trash2, UserRoundPlus, UsersRound } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { api } from '../lib/api'
 import { formatDateTime, timeAgo } from '../lib/dates'
 import { errorMessage } from '../lib/http'
@@ -7,7 +7,7 @@ import { pagePath } from '../lib/router'
 import type { Mode, Page, TrashedPage } from '../lib/types'
 import { confirm, toast, toastError } from '../state/feedback'
 import { openDialog } from '../state/ui'
-import { actions, refresh, useWorkspace } from '../state/workspace'
+import { actions, useWorkspace } from '../state/workspace'
 import { Button, IconButton } from '../ui/Button'
 import { EmptyState, ErrorNotice, Handoff, Skeleton } from '../ui/Feedback'
 import { Link } from '../ui/Link'
@@ -17,6 +17,7 @@ import { useReflow } from '../ui/motion'
 import { NavTabs } from '../ui/NavTabs'
 import { SwipeRow } from '../ui/SwipeRow'
 import { useLoad } from '../ui/useLoad'
+import { glance } from '../ui/glance'
 import { PageMap } from './PageMap'
 import './lists.css'
 
@@ -25,7 +26,7 @@ export default function PagesScreen({ view }: { view: 'list' | 'map' | 'trash' }
     <div className="screen">
       <header className="screen-head"><h1>Pages</h1></header>
       <NavTabs label="Pages" tabs={[{ to: '/pages', label: 'All pages', current: view === 'list' }, { to: '/pages/map', label: 'Map', current: view === 'map' }, { to: '/pages/trash', label: 'Trash', current: view === 'trash' }]} />
-      {view === 'list' ? <><PageList /><SharedList /></> : view === 'map' ? <PageMap /> : <Trash />}
+      {view === 'list' ? <PageList /> : view === 'map' ? <PageMap /> : <Trash />}
     </div>
   )
 }
@@ -83,10 +84,10 @@ function PageList() {
               {depth > 0 && <CornerDownRight className="nest" aria-hidden />}
               <Link to={pagePath(p.id)}>
                 <span className="page-icon" aria-hidden>{p.icon}</span>
-                <span className="page-row-text"><strong className="truncate">{p.title}</strong><small className="truncate">{p.content || 'Empty page'}</small></span>
+                <span className="page-row-text"><strong className="truncate">{p.title}</strong><small className="truncate">{glance(p.content)}</small></span>
               </Link>
               {p.shared && <UsersRound className="pinned" aria-label="Shared" />}
-              {p.pinned && <Pin className="pinned" aria-label="Pinned" />}
+              {p.pinned && <Pin className="pinned is-pin" aria-label="Pinned" />}
               <ModeTag mode={p.mode} />
               <small className="page-row-time">{timeAgo(p.updated_at)}</small>
               <Menu label={`Actions for ${p.title}`} align="end" trigger={(props) => <IconButton label={`Actions for ${p.title}`} title="Actions" icon={<Ellipsis />} {...props} />}>
@@ -105,30 +106,6 @@ function PageList() {
         </EmptyState>
       )}
     </>
-  )
-}
-
-/** Pages other people own. Asks again on each visit, because an invitation arrives without a sign here. */
-function SharedList() {
-  const { shared, user } = useWorkspace()
-  useEffect(() => void refresh('shared'), [])
-  if (!shared.length) return user.emailVerified ? null : <p className="muted shared-note">Pages your friends share with you show up here once you <Link className="sweep" to="/settings">confirm your email</Link>.</p>
-  return (
-    <section className="shared-list" aria-labelledby="shared-title">
-      <h2 id="shared-title">Shared with me</h2>
-      <ul className="row-list">
-        {shared.map((p) => (
-          <li key={p.id} className="page-row">
-            <Link to={pagePath(p.id)}>
-              <span className="page-icon" aria-hidden>{p.icon}</span>
-              <span className="page-row-text"><strong className="truncate">{p.title}</strong><small className="truncate">{p.content || 'Empty page'}</small></span>
-            </Link>
-            <small className="shared-by truncate">{p.owner_name}{p.role === 'view' ? ', read only' : ''}</small>
-            <small className="page-row-time">{timeAgo(p.updated_at)}</small>
-          </li>
-        ))}
-      </ul>
-    </section>
   )
 }
 

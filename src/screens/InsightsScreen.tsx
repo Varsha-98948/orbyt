@@ -1,5 +1,5 @@
 import { api } from '../lib/api'
-import { styleOf } from '../lib/modes'
+import { styleOf, toneProps } from '../lib/modes'
 import { useWorkspace } from '../state/workspace'
 import { ErrorNotice, Handoff, Skeleton } from '../ui/Feedback'
 import { Link } from '../ui/Link'
@@ -29,7 +29,7 @@ export default function InsightsScreen() {
               {modes.map(({ name: m }) => {
                 const n = data.pages.byMode[m] ?? 0
                 const most = Math.max(1, ...Object.values(data.pages.byMode))
-                return <li key={m} data-tone={styleOf(modes, m).tone}><ModeGlyph mode={m} /><span className="truncate">{m}</span><div aria-hidden>{n > 0 && <i style={{ width: `${(n / most) * 100}%` }} />}</div><strong>{n.toLocaleString()}</strong></li>
+                return <li key={m} {...toneProps(styleOf(modes, m).tone)}><ModeGlyph mode={m} /><span className="truncate">{m}</span><div aria-hidden>{n > 0 && <i style={{ width: `${(n / most) * 100}%` }} />}</div><strong>{n.toLocaleString()}</strong></li>
               })}
             </ul>
           </section>

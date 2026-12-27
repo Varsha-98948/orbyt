@@ -76,7 +76,7 @@ npm run db:migrate -- --env production --yes-production
 
 **The backup branch is essential.** On Neon's Free plan, history goes back only 6 hours. Restoring from a branch has not been rehearsed.
 
-In the rehearsal the first two migrations took under 3 seconds. **`0003_own_modes_and_page_links.sql` was written after it and has only run on local databases: rehearse it on a new temporary branch first.** It gives every existing user the four modes they have now, and adds the tables for sharing. They keep all content. They add columns, indexes and rules, renumber blocks that share a position, and move content with an unknown mode to Personal. Do this while the old service is off: earlier versions change the schema themselves.
+In the rehearsal the first two migrations took under 3 seconds. **`0003_own_modes_and_page_links.sql` and `0004_notifications_blocks_and_connections.sql` were written after it and have only run on local databases: rehearse them on a new temporary branch first, together with `0005_shared_modes.sql`, which adds the table for sharing a whole mode.** The third gives every existing user the four modes they have now, and adds the tables for sharing. The fourth adds tables for notifications, connections and calendar addresses, and allows more kinds of blocks and runs. They keep all content. They add columns, indexes and rules, renumber blocks that share a position, and move content with an unknown mode to Personal. Do this while the old service is off: earlier versions change the schema themselves.
 
 Then, as the owner, run `scripts/app-role.sql` (again after any migration that adds tables), give the role a password, and use it in `DATABASE_URL`:
 
@@ -104,7 +104,12 @@ ALTER ROLE orbyt_app LOGIN PASSWORD '…';
 - [ ] A recipe scheduled a few minutes ahead runs once and appears in History
 - [ ] Make a mode, rename it, delete it; its pages move to Personal
 - [ ] Share a page with a second account by email; turn a private link on, open it signed out, turn it off
-- [ ] Study with ChatGPT opens the notepad, and a pasted answer lands in the page
+- [ ] The invited account's bell rings, and the page is under Shared
+- [ ] Study with ChatGPT opens two windows, and a copied answer lands in the page
+- [ ] Connect a real Discord or Slack channel and send a test
+- [ ] Call a recipe's address from outside; the run appears in History
+- [ ] Holidays show in the calendar (the server must be able to reach calendar.google.com)
+- [ ] Follow the calendar address from a real calendar
 - [ ] Each theme draws its backdrop, in dark and light
 - [ ] Two test accounts can't see each other's pages
 - [ ] On a phone, New page and the menu are reachable
@@ -118,6 +123,7 @@ ALTER ROLE orbyt_app LOGIN PASSWORD '…';
 
 ## Running it
 
+- The service needs to reach the open internet over https, for recipes that send to other websites.
 - Logs are JSON lines with a request ID, status and duration. They never contain tokens, connection strings or page text.
 - On shutdown the server finishes open requests and pauses the scheduler, for up to 25 seconds.
 - There is no error tracker or alerting yet. Set an alert on the readiness check.
@@ -126,3 +132,4 @@ ALTER ROLE orbyt_app LOGIN PASSWORD '…';
 
 - **Safari and other browsers that block third-party cookies** may ask people to sign in again after a reload, because Neon Auth is on another domain. Its cookies are marked as partitioned, which should help, but this is untested. Test it on the real address.
 - Request limits are counted in memory, per instance.
+- The addresses for calls and calendars use the site's own address, so they change if the site moves to another domain.

@@ -1,0 +1,25 @@
+/* Obsidian. Polished black glass and champagne light. In the light, pearl. */
+[data-look='obsidian'] { --display-weight: 480; }
+[data-look='obsidian'][data-theme='dark'] {
+  --w-bg: #0d0d10; --w-surface: #151519; --w-raised: #1d1d22; --w-sunken: #141417; --w-well: #08080a; --w-text: #f0ece4; --w-muted: #a59f96; --w-edge: #77726a;
+  --w-solid: #ead8b7; --w-on-solid: #18130a; --w-accent: #dfc495; --w-on-accent: #18130a;
+  --f-bg: #060607; --f-surface: #131316; --f-raised: #1f1f24; --f-text: #f0ece4; --f-muted: #a8a299; --f-accent: #e6cfa3;
+  --c1: #8d91a0; --c2: #e6cfa3; --c3: #24242c;
+}
+[data-look='obsidian'][data-theme='light'] {
+  --w-bg: #fcfbf9; --w-surface: #ffffff; --w-raised: #ffffff; --w-sunken: #f3f1ed; --w-well: #ffffff; --w-text: #17161a; --w-muted: #66615b; --w-edge: #8d877d;
+  --w-solid: #17161a; --w-on-solid: #fbf6ec; --w-accent: #7a591c; --w-on-accent: #ffffff;
+  --f-bg: #e5e2dd; --f-surface: #f1efeb; --f-raised: #faf9f6; --f-text: #17161a; --f-muted: #57524c; --f-accent: #6a4c14;
+  --c1: #ffffff; --c2: #d9bd8b; --c3: #b3b0b6;
+}
+:root[data-look='obsidian'] { --gap: 0.75rem; }
+:root[data-look='obsidian'] .sidebar { margin: calc(-1 * var(--gap)) 0 calc(-1 * var(--gap)) calc(-1 * var(--gap)); padding: var(--gap) 0 var(--gap) var(--gap); background: linear-gradient(90deg, var(--f-bg) 82%, color-mix(in oklab, var(--f-bg) 70%, transparent)); }
+/* One hairline of light, brightest where it would catch it. */
+:root[data-look='obsidian'] .lit {
+  border: 1px solid transparent; border-radius: var(--radius-xl);
+  background: linear-gradient(var(--bg), var(--bg)) padding-box, radial-gradient(46rem 26rem at var(--sun-x, 24%) 0, var(--sun), color-mix(in oklab, var(--w-text) 22%, transparent) 42%, color-mix(in oklab, var(--w-text) 9%, transparent)) border-box;
+  box-shadow: 0 30px 80px -40px #000000b3;
+}
+:root[data-look='obsidian'] .btn-primary { background: linear-gradient(180deg, color-mix(in oklab, var(--solid), #ffffff 22%), var(--solid) 55%); box-shadow: inset 0 1px 0 #ffffff66; }
+:root[data-look='obsidian'] .btn-primary:hover:not(:disabled) { background: linear-gradient(180deg, color-mix(in oklab, var(--solid), #ffffff 34%), color-mix(in oklab, var(--solid), #ffffff 8%)); }
+:root[data-look='obsidian'] .tile { border-color: transparent; background: linear-gradient(var(--tile, var(--bg)), var(--tile, var(--bg))) padding-box, radial-gradient(24rem 14rem at var(--sun-x, 24%) 0, color-mix(in oklab, var(--sun) 80%, transparent), color-mix(in oklab, var(--w-text) 14%, transparent) 60%) border-box; }

@@ -28,9 +28,16 @@ export interface DocumentState {
   saveError?: string
   /** The newer version found on the server while this copy has other changes. */
   conflict?: { blocks: Block[]; revision: number }
-  /** Changes whenever the content is replaced from outside the editor. */
-  epoch: number
+  canUndo: boolean
+  canRedo: boolean
 }
+
+/** Where the cursor was, and how far the selection reached. */
+export interface Focus { id: string; at: number; to?: number }
+interface Snapshot { blocks: Block[]; focus?: Focus }
+const HISTORY = 200
+/** Typing without a longer pause than this is taken back in one go. */
+const TYPING_MS = 1200
 
 interface Draft {
   blocks: Block[]
@@ -43,7 +50,7 @@ const strip = (blocks: Block[]): Block[] => blocks.map(({ id, type, content, pro
 export class PageDocument {
   readonly pageId: string
   private readonly draftKey: string
-  private state: DocumentState = { status: 'loading', blocks: [], save: 'saved', epoch: 0 }
+  private state: DocumentState = { status: 'loading', blocks: [], save: 'saved', canUndo: false, canRedo: false }
   private listeners = new Set<() => void>()
   private revision = 0
   /** The content of `revision`, as last confirmed by the server. */
@@ -54,6 +61,10 @@ export class PageDocument {
   private failures = 0
   private inFlight: Promise<void> | null = null
   private loading: Promise<void> | null = null
+  // Undo covers the whole page, because one action often changes several blocks. It lives here, so it also knows what was added from the notepad.
+  private past: Snapshot[] = []
+  private future: Snapshot[] = []
+  private typing: { in: string; at: number } | null = null
   onSaved?: (pageId: string, preview: string) => void
   onTitle?: (pageId: string, title: string) => void
 
@@ -106,10 +117,10 @@ export class PageDocument {
     // Text from an earlier visit that never reached the server.
     this.editCount++
     if (draft.baseRevision === loaded.revision) {
-      this.set({ blocks: draft.blocks, save: 'unsaved', epoch: this.state.epoch + 1 })
+      this.set({ blocks: draft.blocks, save: 'unsaved' })
       void this.flush()
     } else {
-      this.set({ blocks: draft.blocks, save: 'conflict', conflict: { blocks: withContent(this.base), revision: loaded.revision }, epoch: this.state.epoch + 1 })
+      this.set({ blocks: draft.blocks, save: 'conflict', conflict: { blocks: withContent(this.base), revision: loaded.revision } })
     }
   }
 
@@ -118,19 +129,49 @@ export class PageDocument {
     this.base = strip(blocks)
     this.savedCount = this.editCount
     this.failures = 0
+    this.forgetHistory()
     this.set({
       status: 'ready', blocks: withContent(this.base), save: 'saved', saveError: undefined, conflict: undefined, loadError: undefined,
-      epoch: this.state.epoch + 1,
     })
   }
 
-  /** Records a change made by the user. */
-  edit(blocks: Block[]) {
+  /**
+   * Records a change made by the user. `typingIn` names the field being typed in, so that a run of letters counts
+   * as one step; `focus` is where the cursor was.
+   */
+  edit(blocks: Block[], { typingIn, focus }: { typingIn?: string; focus?: Focus } = {}) {
     if (this.state.status !== 'ready') return
+    const now = Date.now()
+    if (!typingIn || this.typing?.in !== typingIn || now - this.typing.at > TYPING_MS) this.past = [...this.past.slice(1 - HISTORY), { blocks: this.state.blocks, focus }]
+    this.typing = typingIn ? { in: typingIn, at: now } : null
+    this.future = []
+    this.change(blocks)
+  }
+  undo = () => this.step(this.past, this.future)
+  redo = () => this.step(this.future, this.past)
+  /** Returns where the cursor belongs afterwards. */
+  private step(from: Snapshot[], to: Snapshot[]): Focus | undefined {
+    const snapshot = this.state.status === 'ready' ? from.pop() : undefined
+    if (!snapshot) return
+    to.push({ blocks: this.state.blocks, focus: snapshot.focus })
+    this.typing = null
+    this.change(snapshot.blocks)
+    return snapshot.focus
+  }
+  /** Going back past a version that came from elsewhere would undo someone else’s work. */
+  private forgetHistory() {
+    this.past = []
+    this.future = []
+    this.typing = null
+    if (this.state.canUndo || this.state.canRedo) this.set({ canUndo: false, canRedo: false })
+  }
+
+  private change(next: Block[]) {
+    const history = { blocks: next, canUndo: this.past.length > 0, canRedo: this.future.length > 0 }
     this.editCount++
-    this.writeDraft(blocks)
-    if (this.state.conflict) return this.set({ blocks })
-    this.set({ blocks, save: this.inFlight ? 'saving' : 'unsaved' })
+    this.writeDraft(next)
+    if (this.state.conflict) return this.set(history)
+    this.set({ ...history, save: this.inFlight ? 'saving' : 'unsaved' })
     this.schedule(SAVE_DELAY_MS)
   }
 
@@ -204,7 +245,8 @@ export class PageDocument {
       if (merged) {
         this.editCount++
         this.writeDraft(merged)
-        this.set({ blocks: merged, save: 'unsaved', epoch: this.state.epoch + 1 })
+        this.forgetHistory()
+        this.set({ blocks: merged, save: 'unsaved' })
         return
       }
       return this.set({ save: 'conflict', conflict: { blocks: withContent(theirs), revision: current.revision } })
@@ -257,15 +299,12 @@ export class PageDocument {
     const last = blocks[blocks.length - 1]
     const kept = last?.type === 'paragraph' && !last.content.trim() ? blocks.slice(0, -1) : blocks
     this.edit([...kept, ...added])
-    // The editor’s own undo would not know about these.
-    this.set({ epoch: this.state.epoch + 1 })
     void this.flush()
   }
   /** Takes back what was added, as far as it is still there. */
   withdraw(ids: string[]) {
     const gone = new Set(ids)
     this.edit(withContent(this.state.blocks.filter((b) => !gone.has(b.id))))
-    this.set({ epoch: this.state.epoch + 1 })
     void this.flush()
   }
 

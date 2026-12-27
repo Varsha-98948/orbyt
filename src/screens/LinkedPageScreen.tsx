@@ -1,5 +1,6 @@
 import { CopyPlus } from 'lucide-react'
 import { useEffect, useLayoutEffect } from 'react'
+import { wearTone } from '../lib/modes'
 import { PageView } from '../editor/PageView'
 import { api } from '../lib/api'
 import { timeAgo } from '../lib/dates'
@@ -23,7 +24,7 @@ export default function LinkedPageScreen({ token }: { token: string }) {
       throw err
     }
   }, [token])
-  useLayoutEffect(() => { document.documentElement.dataset.tone = 'indigo' }, [])
+  useLayoutEffect(() => { wearTone('indigo') }, [])
   useEffect(() => { document.title = data ? `${data.title} · Orbyt` : 'Orbyt' }, [data])
   // Kept as soon as a workspace is open, which may be after signing in.
   const keep = () => { keepAfterSignIn(token); navigate('/') }
