@@ -1,0 +1,28 @@
+# On Vercel nothing keeps running between requests, so something has to knock when a recipe is due.
+# Does nothing until the repository variable ORBYT_SITE_URL and the secret CRON_SECRET are set.
+# Not needed where Orbyt runs as one Node service (npm start), which keeps its own time.
+name: Scheduled recipes
+
+on:
+  schedule:
+    # Each knock wakes the database for a few minutes, which counts towards Neon's free hours.
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: schedule
+
+jobs:
+  knock:
+    if: vars.ORBYT_SITE_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - env:
+          SITE: ${{ vars.ORBYT_SITE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          test -n "$CRON_SECRET" || { echo "CRON_SECRET is not set."; exit 0; }
+          curl --fail --silent --show-error --max-time 90 --retry 2 --header "Authorization: Bearer $CRON_SECRET" "${SITE%/}/api/cron"

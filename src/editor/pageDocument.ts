@@ -1,6 +1,8 @@
 import { api } from '../lib/api'
 import { ApiError, errorMessage } from '../lib/http'
 import type { Block } from '../lib/types'
+import { carryOn, dropText, keepText, leftText, letGo, newPageBlocks, noteText, writeDown } from '../offline/outbox'
+import type { Operation } from '../offline/store'
 import { mergeBlocks, newBlock, sameBlocks } from './blocks'
 
 /**
@@ -8,7 +10,7 @@ import { mergeBlocks, newBlock, sameBlocks } from './blocks'
  *
  *  - One save at a time. Typing during a save starts another when the first finishes.
  *  - Every save names the version it is based on, so the server refuses it if the page moved on.
- *  - Unsaved text is also kept in this browser until the server confirms it.
+ *  - Unsaved text is also kept on this device until the server confirms it.
  *  - A document lives outside React, so leaving the screen never cancels a save.
  */
 
@@ -39,17 +41,17 @@ const HISTORY = 200
 /** Typing without a longer pause than this is taken back in one go. */
 const TYPING_MS = 1200
 
-interface Draft {
-  blocks: Block[]
-  baseRevision: number
-}
+const GONE = 'This page is in the trash or was deleted. Your text is kept on this device.'
 
 const withContent = (blocks: Block[]) => (blocks.length ? blocks : [newBlock()])
 const strip = (blocks: Block[]): Block[] => blocks.map(({ id, type, content, properties }) => ({ id, type, content, properties: properties ?? {} }))
 
 export class PageDocument {
   readonly pageId: string
-  private readonly draftKey: string
+  /** Names the unsaved text of this page on this device. */
+  private draftId: string = crypto.randomUUID()
+  /** During a conflict: the version this copy grew out of, so that its text is never mistaken for a change to the newer one. */
+  private origin: { base?: Block[]; revision: number } | null = null
   private state: DocumentState = { status: 'loading', blocks: [], save: 'saved', canUndo: false, canRedo: false }
   private listeners = new Set<() => void>()
   private revision = 0
@@ -68,9 +70,8 @@ export class PageDocument {
   onSaved?: (pageId: string, preview: string) => void
   onTitle?: (pageId: string, title: string) => void
 
-  constructor(pageId: string, userId: string) {
+  constructor(pageId: string) {
     this.pageId = pageId
-    this.draftKey = `orbyt:draft:${userId}:${pageId}`
   }
 
   getState = () => this.state
@@ -97,10 +98,22 @@ export class PageDocument {
 
   private async doLoad() {
     if (this.state.status === 'error') this.set({ status: 'loading' })
-    let loaded
+    let loaded: { blocks: Block[]; revision: number; title?: string }
+    const made = newPageBlocks(this.pageId)
+    const draft = (await leftText(this.pageId))[0]
     try {
-      loaded = await api.pages.blocks(this.pageId)
+      // A page that exists only on this device so far starts from what was put on it.
+      loaded = made ? { blocks: made, revision: 0 } : await api.pages.blocks(this.pageId)
     } catch (err) {
+      const offline = err instanceof ApiError && err.temporary
+      // Text that is waiting here can go on being written, on top of the version it started from.
+      if (this.state.status !== 'ready' && offline && draft?.text?.base) {
+        this.accept({ blocks: draft.text.base, revision: draft.text.baseRevision })
+        this.adopt(draft)
+        this.set({ save: 'offline' })
+        return this.schedule(RETRY_MS[0])
+      }
+      if (draft && err instanceof ApiError && err.status === 404) noteText(draft.id, { code: 'gone', message: GONE })
       // An editor that could not load must never be editable: saving it would replace the real page.
       if (this.state.status !== 'ready') {
         this.set({ status: 'error', loadError: errorMessage(err), notFound: err instanceof ApiError && err.status === 404 })
@@ -108,25 +121,34 @@ export class PageDocument {
       return
     }
     if (this.hasUnsaved || this.inFlight) return
-    this.onTitle?.(this.pageId, loaded.title)
+    if (loaded.title !== undefined) this.onTitle?.(this.pageId, loaded.title)
     this.accept(loaded)
-    const draft = this.readDraft()
-    if (!draft) return
-    if (sameBlocks(draft.blocks, this.base)) return this.clearDraft()
+    if (!draft?.text) return
+    const { blocks, base, baseRevision } = draft.text
+    if (sameBlocks(blocks, this.base)) return dropText(draft.id)
 
     // Text from an earlier visit that never reached the server.
-    this.editCount++
-    if (draft.baseRevision === loaded.revision) {
-      this.set({ blocks: draft.blocks, save: 'unsaved' })
+    const merged = baseRevision === loaded.revision ? blocks : base && mergeBlocks(base, blocks, this.base)
+    this.adopt(draft)
+    if (merged) {
+      this.set({ blocks: merged, save: 'unsaved' })
       void this.flush()
     } else {
-      this.set({ blocks: draft.blocks, save: 'conflict', conflict: { blocks: withContent(this.base), revision: loaded.revision } })
+      this.origin = { base, revision: baseRevision }
+      this.set({ save: 'conflict', conflict: { blocks: withContent(this.base), revision: loaded.revision } })
+      noteText(draft.id, { code: 'page_conflict', message: 'The page was also changed somewhere else.' })
     }
+  }
+  private adopt({ id, text }: Operation) {
+    this.draftId = id
+    this.editCount++
+    this.set({ blocks: text!.blocks, save: 'unsaved' })
   }
 
   private accept({ blocks, revision }: { blocks: Block[]; revision: number }) {
     this.revision = revision
     this.base = strip(blocks)
+    this.origin = null
     this.savedCount = this.editCount
     this.failures = 0
     this.forgetHistory()
@@ -197,6 +219,8 @@ export class PageDocument {
   }
 
   private async save(closing: boolean, options: { replaceConflict?: boolean } = {}) {
+    // It has to arrive there itself first.
+    if (newPageBlocks(this.pageId)) return this.set({ save: 'offline' })
     const sentCount = this.editCount
     const sent = strip(this.state.blocks)
     this.set({ save: 'saving', saveError: undefined })
@@ -231,7 +255,7 @@ export class PageDocument {
     if (err instanceof ApiError && err.code === 'page_conflict') {
       const current = err.data.current as { blocks: Block[]; revision: number }
       const theirs = strip(current.blocks)
-      const base = this.base
+      const [base, revision] = [this.base, this.revision]
       this.revision = current.revision
       if (sameBlocks(theirs, this.state.blocks)) {
         // An earlier save arrived but its answer was lost.
@@ -249,14 +273,17 @@ export class PageDocument {
         this.set({ blocks: merged, save: 'unsaved' })
         return
       }
+      this.origin = { base, revision }
+      noteText(this.draftId, { code: 'page_conflict', message: 'The page was also changed somewhere else.' })
       return this.set({ save: 'conflict', conflict: { blocks: withContent(theirs), revision: current.revision } })
     }
     const temporary = err instanceof ApiError && err.temporary
     const offline = err instanceof ApiError && err.status === 0
     const gone = err instanceof ApiError && err.status === 404
+    if (gone) noteText(this.draftId, { code: 'gone', message: GONE })
     this.set({
       save: offline ? 'offline' : 'error',
-      saveError: gone ? 'This page is in the trash or was deleted. Your text is kept on this device.' : errorMessage(err),
+      saveError: gone ? GONE : errorMessage(err),
     })
     if (temporary) this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)])
   }
@@ -274,6 +301,7 @@ export class PageDocument {
     if (!conflict || this.inFlight) return
     if (keep === 'mine') {
       this.revision = conflict.revision
+      this.origin = null
       this.set({ conflict: undefined })
       this.inFlight = this.save(false, { replaceConflict: true }).finally(() => (this.inFlight = null))
       await this.inFlight
@@ -301,6 +329,12 @@ export class PageDocument {
     this.edit([...kept, ...added])
     void this.flush()
   }
+  /** A task on this page was ticked somewhere else in the app while there was no connection. The change itself is sent from there. */
+  tick(id: string, checked: boolean) {
+    const tick = (list: Block[]) => list.map((b) => (b.id === id ? { ...b, properties: { ...b.properties, checked } } : b))
+    if (this.hasUnsaved) return this.edit(tick(this.state.blocks))
+    this.set({ blocks: tick(this.state.blocks) })
+  }
   /** Takes back what was added, as far as it is still there. */
   withdraw(ids: string[]) {
     const gone = new Set(ids)
@@ -326,6 +360,7 @@ export class PageDocument {
 
   dispose() {
     clearTimeout(this.timer)
+    letGo(this.draftId)
   }
   discard() {
     this.dispose()
@@ -333,47 +368,25 @@ export class PageDocument {
     this.savedCount = this.editCount
   }
 
-  private readDraft(): Draft | null {
-    try {
-      const draft = JSON.parse(localStorage.getItem(this.draftKey) ?? 'null') as Draft | null
-      return draft && Array.isArray(draft.blocks) && typeof draft.baseRevision === 'number' ? draft : null
-    } catch {
-      return null
-    }
-  }
   private writeDraft(blocks: Block[]) {
-    try {
-      localStorage.setItem(this.draftKey, JSON.stringify({ blocks: strip(blocks), baseRevision: this.revision } satisfies Draft))
-    } catch {
-      // Storage is full or blocked. The server save still runs.
-    }
+    // When storage is full or blocked, the server save still runs.
+    void keepText({ pageId: this.pageId, blocks: strip(blocks), base: this.origin ? this.origin.base : this.base, baseRevision: this.origin ? this.origin.revision : this.revision }, this.draftId).catch(() => {})
   }
   private clearDraft() {
-    try {
-      localStorage.removeItem(this.draftKey)
-    } catch {
-      // Nothing to clear.
-    }
+    dropText(this.draftId)
   }
 }
 
 /** Every page that is open or still saving. */
 class DocumentRegistry {
   private documents = new Map<string, PageDocument>()
-  private userId = ''
   onSaved?: (pageId: string, preview: string) => void
   onTitle?: (pageId: string, title: string) => void
-
-  setUser(userId: string) {
-    if (userId === this.userId) return
-    this.clear()
-    this.userId = userId
-  }
 
   open(pageId: string): PageDocument {
     let doc = this.documents.get(pageId)
     if (!doc) {
-      doc = new PageDocument(pageId, this.userId)
+      doc = new PageDocument(pageId)
       doc.onSaved = (id, preview) => this.onSaved?.(id, preview)
       doc.onTitle = (id, title) => this.onTitle?.(id, title)
       this.documents.set(pageId, doc)
@@ -388,6 +401,13 @@ class DocumentRegistry {
     if (doc.isOpen || doc.hasUnsaved) return
     doc.dispose()
     if (this.documents.get(doc.pageId) === doc) this.documents.delete(doc.pageId)
+  }
+
+  /** Saves text from an earlier visit without showing the page. A conflict keeps it until the page is opened. */
+  async settle(pageId: string) {
+    const doc = this.open(pageId)
+    await doc.load()
+    await this.release(doc)
   }
 
   peek = (pageId: string) => this.documents.get(pageId)
@@ -413,21 +433,26 @@ export const documents = new DocumentRegistry()
 
 /** Saves when the tab is hidden or closed, retries when the network returns, and warns before losing text. */
 export function guardUnsavedText(): () => void {
-  const onHide = () => {
-    if (document.visibilityState === 'hidden') void documents.flushAll({ closing: true })
+  // First written down, which can't fail for lack of time, then sent, which can.
+  const leave = (gone: boolean) => {
+    writeDown({ gone })
+    void documents.flushAll({ closing: true })
   }
-  const onPageHide = () => void documents.flushAll({ closing: true })
+  const onHide = () => (document.visibilityState === 'hidden' ? leave(false) : carryOn())
+  const onPageHide = () => leave(true)
   const onOnline = () => void documents.retryAll()
   const onBeforeUnload = (e: BeforeUnloadEvent) => {
     if (documents.hasUnsaved) e.preventDefault()
   }
   document.addEventListener('visibilitychange', onHide)
   window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('pageshow', carryOn)
   window.addEventListener('online', onOnline)
   window.addEventListener('beforeunload', onBeforeUnload)
   return () => {
     document.removeEventListener('visibilitychange', onHide)
     window.removeEventListener('pagehide', onPageHide)
+    window.removeEventListener('pageshow', carryOn)
     window.removeEventListener('online', onOnline)
     window.removeEventListener('beforeunload', onBeforeUnload)
   }

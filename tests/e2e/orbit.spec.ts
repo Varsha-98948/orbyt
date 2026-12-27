@@ -41,6 +41,30 @@ test('the planet opens the modes, and rolling it goes to the next one', async ({
   await expect(mode(page)).toContainText('Study')
 })
 
+test('a swipe or a press counts while the mode is still changing', async ({ page, email }) => {
+  expect(email).toBeTruthy()
+  const modes = page.getByRole('dialog', { name: 'Modes' })
+  const change = async (to: string) => {
+    await mode(page).click()
+    await modes.getByRole('button', { name: to, exact: true }).click()
+    await expect(root(page)).toHaveAttribute('data-reveal', '')
+  }
+  const b = (await mode(page).boundingBox())!
+  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
+
+  await change('Study')
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x - 60, y, { steps: 6 })
+  await page.mouse.up()
+  await expect(mode(page)).toContainText('Projects')
+  await expect(modes).toHaveCount(0)
+
+  await change('Study')
+  await page.mouse.click(x, y)
+  await expect(modes).toBeVisible()
+})
+
 test('a mode is shared, edited or deleted from its own menu', async ({ page, email }) => {
   expect(email).toBeTruthy()
   await mode(page).click()
@@ -88,32 +112,50 @@ test('more tiles come from the shelf and keep what is put in them', async ({ pag
   await expect(tile(page, 'Sticky note')).toHaveAttribute('data-tone', 'teal')
 })
 
-test('the calendar shows holidays without any setup, and takes deadlines', async ({ page, email }) => {
-  expect(email).toBeTruthy()
-  const calendar = tile(page, 'Calendar')
-  await calendar.getByRole('button', { name: 'Next month' }).click()
-  await calendar.getByRole('button', { name: /Lantern Day/ }).first().click()
-  await expect(calendar.getByRole('listitem').filter({ hasText: 'Public holiday' })).toContainText('Lantern Day')
+test.describe(() => {
+  // A time zone that belongs to no country, as on many servers.
+  test.use({ timezoneId: 'UTC' })
+  test('the calendar asks for a country when the time zone doesn’t tell', async ({ page, email }) => {
+    expect(email).toBeTruthy()
+    const calendar = tile(page, 'Calendar')
+    await calendar.getByRole('button', { name: 'Next month' }).click()
+    await expect(calendar.getByLabel('Holidays in').locator('option:checked')).toHaveText('choose a country')
+    await expect(calendar.getByRole('button', { name: /Lantern Day/ })).toHaveCount(0)
+    await calendar.getByLabel('Holidays in').selectOption({ label: 'Japan' })
+    await expect(calendar.getByRole('button', { name: /Lantern Day/ }).first()).toBeVisible()
+  })
+})
 
-  await calendar.getByRole('button', { name: 'Add a deadline' }).click()
-  await page.getByLabel('What is due?').fill('Lantern essay')
-  await page.getByRole('button', { name: 'Add deadline' }).click()
-  await expect(calendar.getByRole('button', { name: /Lantern Day, Lantern essay is due/ })).toHaveAttribute('aria-pressed', 'true')
+test.describe(() => {
+  // The country follows from the time zone, so the test has to say where it is.
+  test.use({ timezoneId: 'Asia/Kolkata' })
+  test('the calendar shows holidays without any setup, and takes deadlines', async ({ page, email }) => {
+    expect(email).toBeTruthy()
+    const calendar = tile(page, 'Calendar')
+    await calendar.getByRole('button', { name: 'Next month' }).click()
+    await calendar.getByRole('button', { name: /Lantern Day/ }).first().click()
+    await expect(calendar.getByRole('listitem').filter({ hasText: 'Public holiday' })).toContainText('Lantern Day')
 
-  // The keyboard walks through the days, and from one month into another.
-  await calendar.getByRole('button', { name: /Lantern essay is due/ }).focus()
-  await page.keyboard.press('ArrowRight')
-  await expect(calendar.locator('.cal-day:focus')).toHaveAttribute('aria-pressed', 'true')
-  await page.keyboard.press('PageUp')
-  await expect(calendar.locator('.cal-day:focus')).toHaveAttribute('aria-pressed', 'true')
-  await calendar.getByRole('button', { name: 'Today' }).click()
-  await expect(calendar.locator('[aria-current=date]')).toHaveAttribute('aria-pressed', 'true')
+    await calendar.getByRole('button', { name: 'Add a deadline' }).click()
+    await page.getByLabel('What is due?').fill('Lantern essay')
+    await page.getByRole('button', { name: 'Add deadline' }).click()
+    await expect(calendar.getByRole('button', { name: /Lantern Day, Lantern essay is due/ })).toHaveAttribute('aria-pressed', 'true')
 
-  await calendar.getByLabel('Holidays in').selectOption({ label: 'Japan' })
-  await expect(calendar.getByLabel('Holidays in')).toHaveValue('JP')
-  await page.waitForTimeout(1200)
-  await page.reload()
-  await expect(calendar.getByLabel('Holidays in')).toHaveValue('JP')
+    // The keyboard walks through the days, and from one month into another.
+    await calendar.getByRole('button', { name: /Lantern essay is due/ }).focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(calendar.locator('.cal-day:focus')).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('PageUp')
+    await expect(calendar.locator('.cal-day:focus')).toHaveAttribute('aria-pressed', 'true')
+    await calendar.getByRole('button', { name: 'Today' }).click()
+    await expect(calendar.locator('[aria-current=date]')).toHaveAttribute('aria-pressed', 'true')
+
+    await calendar.getByLabel('Holidays in').selectOption({ label: 'Japan' })
+    await expect(calendar.getByLabel('Holidays in')).toHaveValue('JP')
+    await page.waitForTimeout(1200)
+    await page.reload()
+    await expect(calendar.getByLabel('Holidays in')).toHaveValue('JP')
+  })
 })
 
 test('colours, fonts and shapes are changed, kept, and given to a friend as a code', async ({ page, email, context }) => {

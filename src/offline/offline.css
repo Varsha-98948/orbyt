@@ -1,0 +1,30 @@
+.sync-status { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 1.75rem; padding: 0 0.7rem; border: 1px solid var(--line-strong); border-radius: var(--pill); background: transparent; color: inherit; font-size: var(--text-sm); white-space: nowrap; cursor: pointer; transition: background var(--fast) var(--ease), scale var(--fast) var(--ease); }
+.sync-status:hover { background: var(--hover); }
+.sync-status:active { scale: 0.96; }
+/* On a page, the save status next to it already says where the text is. */
+.sync-status i { font-style: normal; }
+.page-actions ~ .topbar-end .sync-status i { display: none; }
+@media (max-width: 75rem) { .topbar:has(.sync-status) .save-status-text { font-size: 0; gap: 0; } .topbar:has(.sync-status) .crumb-parent { display: none; } }
+.sync-status svg { width: 1rem; height: 1rem; flex: none; }
+.sync-status[data-state='stuck'] { border-color: transparent; background: var(--warning-soft); color: var(--warning); }
+@media (max-width: 40rem) { .sync-status { width: var(--control); min-height: var(--control); padding: 0; justify-content: center; } .sync-status > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+
+.waiting { display: grid; list-style: none; margin: 0; padding: 0; text-align: start; }
+.waiting li { display: flex; gap: var(--s3); padding: var(--s3) 0; }
+.waiting li + li { border-top: 1px solid var(--line); }
+.waiting li > svg { width: 1.125rem; height: 1.125rem; flex: none; margin-top: 0.15rem; color: var(--muted); }
+.waiting li[data-stuck] > svg { color: var(--warning); }
+.waiting li > div { display: grid; gap: var(--s1); min-width: 0; flex: 1; }
+.waiting strong { font-weight: 600; overflow-wrap: anywhere; }
+.waiting small { color: var(--muted); font-size: var(--text-sm); }
+.waiting .row { margin-top: var(--s2); flex-wrap: wrap; }
+.versions { margin: var(--s2) 0 0; font-size: var(--text-sm); }
+.versions > div { display: grid; grid-template-columns: 4.5rem 1fr; gap: var(--s2); }
+.versions dt { color: var(--muted); }
+.versions dd { margin: 0; display: grid; overflow-wrap: anywhere; }
+
+.offline-start { box-sizing: border-box; display: grid; align-content: center; gap: var(--s4); width: min(34rem, 100%); min-height: 100dvh; margin: 0 auto; padding: var(--s6) var(--s4); }
+.offline-start :is(h1, h2, p) { margin: 0; }
+.offline-start h2 { font-size: var(--text-lg); }
+.offline-start form { display: grid; gap: var(--s3); }
+.offline-start textarea.input { padding: var(--s3) var(--s4); min-height: 11rem; }

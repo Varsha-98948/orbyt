@@ -2,6 +2,7 @@ import { Copy, Link2, UserRound, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { documents } from '../editor/pageDocument'
 import { api, type Shareable } from '../lib/api'
+import { siteUrl } from '../lib/platform'
 import { copy } from '../lib/copy'
 import { errorMessage } from '../lib/http'
 import { linkFor, pagePath } from '../lib/router'
@@ -60,7 +61,7 @@ export default function ShareDialog({ onClose, thing }: { onClose: () => void; t
     }
   }
   if (!page && !whole) return null
-  const address = window.location.origin + (page ? pagePath(page.id) : '/shared')
+  const address = siteUrl + (page ? pagePath(page.id) : '/shared')
   return (
     <Dialog
       title={whole ? `Share ${whole.name}` : 'Share this page'} onClose={onClose}

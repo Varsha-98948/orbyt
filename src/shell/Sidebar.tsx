@@ -1,7 +1,8 @@
-import { ChartNoAxesColumn, ChevronsUpDown, CircleQuestionMark, FileText, House, LogOut, Monitor, Moon, PanelLeft, Search, Settings, SlidersHorizontal, Sparkle, Sun, Workflow, type LucideIcon } from 'lucide-react'
+import { ChartNoAxesColumn, ChevronsUpDown, CircleQuestionMark, FileText, House, LogOut, Monitor, MonitorDown, Moon, PanelLeft, Search, Settings, SlidersHorizontal, Sparkle, Sun, Workflow, type LucideIcon } from 'lucide-react'
 import { useMemo } from 'react'
 import { MOD } from '../lib/commands'
 import { navigate, useRoute, type Route } from '../lib/router'
+import { isDesktop } from '../lib/platform'
 import { useStore } from '../state/feedback'
 import { signOut } from '../state/session'
 import { drawerStore, openDialog, themeStore } from '../state/ui'
@@ -95,6 +96,7 @@ export function AccountMenu({ name, email, small }: { name: string; email: strin
     >
       <MenuItem icon={<SlidersHorizontal aria-hidden />} onSelect={() => { drawerStore.set(false); openDialog({ type: 'look' }) }}>Make it yours</MenuItem>
       <MenuItem icon={<Settings aria-hidden />} onSelect={() => { drawerStore.set(false); navigate('/settings') }}>Settings</MenuItem>
+      {!isDesktop && <MenuItem icon={<MonitorDown aria-hidden />} onSelect={() => { drawerStore.set(false); navigate('/download') }}>Get the desktop app</MenuItem>}
       {small && <MenuItem icon={<CircleQuestionMark aria-hidden />} onSelect={() => openDialog({ type: 'help' })}>Help</MenuItem>}
       <MenuDivider />
       <MenuLabel>Brightness</MenuLabel>

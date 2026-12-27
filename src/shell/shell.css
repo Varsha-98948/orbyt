@@ -113,7 +113,8 @@ main { flex: 1; min-height: 0; overflow-y: auto; position: relative; }
 .crumbs { flex: 1; min-width: 0; }
 .crumbs ol { display: flex; align-items: center; min-width: 0; }
 .crumbs li { min-width: 0; font-weight: 550; }
-.crumb-parent { display: flex; flex-shrink: 4; color: color-mix(in oklab, var(--text) 80%, var(--sky)); }
+.crumbs li:last-child:not(:only-child) { min-width: min(5rem, 100%); }
+.crumb-parent { display: flex; flex-shrink: 4; overflow: clip; overflow-clip-margin: 4px; color: color-mix(in oklab, var(--text) 80%, var(--sky)); }
 .crumbs .crumb-parent { font-weight: 450; }
 .crumb-parent a { max-width: 12rem; }
 .crumb-parent a:hover { color: var(--text); }
@@ -155,7 +156,7 @@ main { flex: 1; min-height: 0; overflow-y: auto; position: relative; }
 }
 
 /* On a phone a page keeps only what it needs up here. The rest waits in the menu, which shows a dot when there is news. */
-@media (max-width: 40rem) { .page-actions ~ .topbar-end > :not(.new-button) { display: none; } .menu-button[data-news]::after { content: ''; position: absolute; top: 0.5rem; right: 0.5rem; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--accent); } }
+@media (max-width: 40rem) { .page-actions ~ .topbar-end > :not(.new-button, .sync-status) { display: none; } .menu-button[data-news]::after { content: ''; position: absolute; top: 0.5rem; right: 0.5rem; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--accent); } }
 .menu-button { position: relative; }
 .sidebar-top { display: flex; align-items: center; }
 .sidebar-top .brand { flex: 1; min-width: 0; }

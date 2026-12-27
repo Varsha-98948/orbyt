@@ -27,16 +27,21 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      # Before the tests: some of them start the real server, which serves this build.
       - run: npm run build
         env:
           # Any valid address will do: this build is not published.
           VITE_NEON_AUTH_URL: https://auth.example.com/neondb/auth
+      - run: npm test
       - name: Known vulnerabilities (report only)
         run: npm audit --omit=dev || true
 
   browser:
-    name: Browser tests
+    name: Browser tests ${{ matrix.part }}/4
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -47,10 +52,30 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- --shard=${{ matrix.part }}/4
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: playwright-report
           retention-days: 7
+
+  desktop:
+    name: Desktop app
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+        shell: bash
+      - run: npm ci
+      - run: npm run desktop:test
+      # A build that is not published, so any valid addresses will do.
+      - run: npm run desktop:build -- --bundles nsis
+        env:
+          VITE_SITE_URL: https://orbyt.example.com
+          VITE_NEON_AUTH_URL: https://auth.example.com/neondb/auth

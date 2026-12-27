@@ -2,7 +2,41 @@
 
 **Status: prepared, not deployed.** Steps marked 🔒 change production or cost money, and need the owner's approval.
 
-## What to run
+## Two ways to host it
+
+| | Vercel | One Node service (Northflank) |
+| --- | --- | --- |
+| Cost | Free on the Hobby plan, which is for **personal, non-commercial use only** | About $5–6 a month |
+| Scheduled recipes | Within about half an hour of their time, later when GitHub is busy | To the minute |
+| Request limits | Counted per function instance, so looser | Counted exactly |
+| Holds | [vercel.mjs](../vercel.mjs), [api/index.js](../api/index.js) | `npm start` |
+
+Both run the same server code. Use one of them: the desktop app and shared links carry the site's address.
+
+## Vercel
+
+| | |
+| --- | --- |
+| Interface | `npm run build`, served from `dist` with the same security headers as the Node server |
+| API | One function, Node 24, in Singapore (`sin1`), up to 60 seconds |
+| Schedules | Looked at after ordinary requests, at most once a minute; when a recipe or a call from outside needs it; from GitHub every 30 minutes ([schedule.yml](../.github/workflows/schedule.yml)); and once a day by Vercel itself, the most that Hobby allows |
+
+Settings, for the **Production** environment only. A preview with production settings refuses to answer, so that a branch can never write to real data.
+
+| Variable | Value |
+| --- | --- |
+| `VITE_NEON_AUTH_URL` | Neon Auth address of the production branch. Public. The build stops without it |
+| `DATABASE_URL` | **Secret.** Pooled connection string, for the `orbyt_app` role |
+| `ORBYT_ENV` | `production` |
+| `CRON_SECRET` | **Secret**, 16 characters or more. The same value goes into the GitHub secret `CRON_SECRET` |
+
+🔒 Connecting the repository deploys `main` at once, and every later push to it. Do that only after the steps under *Before the first launch*. If the database isn't ready the interface opens but says that Orbyt is not available.
+
+After the first deploy, check that API answers carry an `x-vercel-id` with `sin1` in it. If not, choose Singapore under Settings → Functions.
+
+To go back: Deployments → an earlier one → Promote to Production. The build itself was checked with `vercel build` on this computer; nothing has been deployed.
+
+## One Node service
 
 | | |
 | --- | --- |
@@ -60,6 +94,7 @@ Point `.env.local` at the branch, run `ORBYT_DEV_DB=neon npm run dev`, sign in w
 On the production branch:
 
 - Add the exact site address as a trusted domain: `neon neon-auth domain add https://<site>`. Sign-in and password reset fail without it.
+- Add the desktop app too: `neon neon-auth domain add https://tauri.localhost`.
 - Turn off localhost: `neon neon-auth domain allow-localhost disable`.
 - Set up your own email sender (SMTP). The shared one is meant for testing.
 - Decide whether to require a confirmed email address. Orbyt already requires one to open a page shared by email address. **No current account has a confirmed address**, so requiring it for sign-in would affect everyone.
@@ -76,7 +111,7 @@ npm run db:migrate -- --env production --yes-production
 
 **The backup branch is essential.** On Neon's Free plan, history goes back only 6 hours. Restoring from a branch has not been rehearsed.
 
-In the rehearsal the first two migrations took under 3 seconds. **`0003_own_modes_and_page_links.sql` and `0004_notifications_blocks_and_connections.sql` were written after it and have only run on local databases: rehearse them on a new temporary branch first, together with `0005_shared_modes.sql`, which adds the table for sharing a whole mode.** The third gives every existing user the four modes they have now, and adds the tables for sharing. The fourth adds tables for notifications, connections and calendar addresses, and allows more kinds of blocks and runs. They keep all content. They add columns, indexes and rules, renumber blocks that share a position, and move content with an unknown mode to Personal. Do this while the old service is off: earlier versions change the schema themselves.
+In the rehearsal the first two migrations took under 3 seconds. Migrations `0003` to `0006` were rehearsed later the same day on the same copy: 2.3 seconds, and every page, block, deadline and recipe was identical afterwards. The third gives every existing user the four modes they have now, and adds the tables for sharing. The fourth adds tables for notifications, connections and calendar addresses, and allows more kinds of blocks and runs. The fifth adds sharing of a whole mode, and the sixth remembers which changes from offline devices have arrived. They keep all content. They add columns, indexes and rules, renumber blocks that share a position, and move content with an unknown mode to Personal. Do this while the old service is off: earlier versions change the schema themselves.
 
 Then, as the owner, run `scripts/app-role.sql` (again after any migration that adds tables), give the role a password, and use it in `DATABASE_URL`:
 
@@ -85,6 +120,8 @@ ALTER ROLE orbyt_app LOGIN PASSWORD '…';
 ```
 
 ### 4. Deploy 🔒
+
+For Vercel, see above. For Northflank:
 
 1. Create the Northflank project in Singapore, and the service with the settings above. Turn off automatic deploys until the first check passes.
 2. Deploy, and wait for `/api/ready`.
@@ -113,6 +150,8 @@ ALTER ROLE orbyt_app LOGIN PASSWORD '…';
 - [ ] Each theme draws its backdrop, in dark and light
 - [ ] Two test accounts can't see each other's pages
 - [ ] On a phone, New page and the menu are reachable
+- [ ] `/download` says that the app is coming, or offers the published version
+- [ ] Go offline, add a page and write on it, go online again; it arrives once
 - [ ] No errors in the service log or the browser console
 
 ## Going back

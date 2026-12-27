@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 
 const root = import.meta.dirname
+const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string }
 
 /**
  * `npm run dev` serves the API next to the interface.
@@ -61,20 +63,23 @@ async function neonBackend(mode: string) {
 }
 
 /** The address is compiled into the page, so a build without it would only fail once it is opened. */
-function requireAuthUrl(): Plugin {
+function requireAddresses(): Plugin {
   return {
-    name: 'orbyt-require-auth-url',
+    name: 'orbyt-require-addresses',
     apply: 'build',
-    configResolved({ env }) {
+    configResolved({ env, mode }) {
       const url: string = env.VITE_NEON_AUTH_URL ?? ''
       if (!/^https?:\/\/./.test(url)) throw new Error('Set VITE_NEON_AUTH_URL to the Neon Auth address before building. See .env.example.')
+      if (mode === 'desktop' && !/^https?:\/\/./.test(env.VITE_SITE_URL ?? '')) throw new Error('Set VITE_SITE_URL to the address of the Orbyt website before building the desktop app. See docs/DESKTOP.md.')
     },
   }
 }
 
-export default defineConfig({
-  plugins: [react(), devBackend(), requireAuthUrl()],
+export default defineConfig(({ mode }) => ({
+  plugins: [react(), devBackend(), requireAddresses()],
+  define: { 'import.meta.env.VITE_APP_VERSION': JSON.stringify(version) },
   build: {
+    outDir: mode === 'desktop' ? 'dist-desktop' : 'dist',
     target: 'es2023',
     // Fonts stay files, however small: the security headers refuse fonts written into the CSS.
     assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined),
@@ -86,4 +91,4 @@ export default defineConfig({
       output: { codeSplitting: { groups: [{ name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ }, { name: 'auth', test: /node_modules[\\/](@neondatabase|better-auth|@better-auth|@better-fetch|better-call|nanostores|zod|@supabase|defu)[\\/]/ }] } },
     },
   },
-})
+}))

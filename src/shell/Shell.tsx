@@ -7,6 +7,7 @@ import { useStore } from '../state/feedback'
 import { styleStore } from '../state/style'
 import { customizingStore, drawerStore, openDialog, tourStore } from '../state/ui'
 import { refresh, useWorkspace } from '../state/workspace'
+import { SyncStatus } from '../offline/SyncStatus'
 import StudyPad from '../study/StudyPad'
 import { Backdrop } from '../ui/Backdrop'
 import { Button, IconButton } from '../ui/Button'
@@ -24,9 +25,11 @@ import { Notifications } from './Notifications'
 import { Dock } from './Dock'
 import { AccountMenu, Sidebar } from './Sidebar'
 
-const PageScreen = lazy(() => import('../screens/PageScreen'))
+const loadPage = () => import('../screens/PageScreen')
+const loadPages = () => import('../screens/PagesScreen')
+const PageScreen = lazy(loadPage)
 const SharedPageScreen = lazy(() => import('../screens/SharedPageScreen'))
-const PagesScreen = lazy(() => import('../screens/PagesScreen'))
+const PagesScreen = lazy(loadPages)
 const AutomationsScreen = lazy(() => import('../screens/AutomationsScreen'))
 const SharedScreen = lazy(() => import('../screens/SharedScreen'))
 const InsightsScreen = lazy(() => import('../screens/InsightsScreen'))
@@ -34,7 +37,7 @@ const SettingsScreen = lazy(() => import('../screens/SettingsScreen'))
 
 const Tour = lazy(() => import('../help/Tour'))
 
-const TITLES: Record<Exclude<Route['name'], 'page' | 'reset-password' | 'linked-page'>, string> = {
+const TITLES: Record<Exclude<Route['name'], 'page' | 'reset-password' | 'linked-page' | 'download'>, string> = {
   home: 'Home', pages: 'Pages', shared: 'Shared', automations: 'Automations', insights: 'Insights', settings: 'Settings', 'not-found': 'Not found',
 }
 
@@ -56,6 +59,11 @@ export function Shell() {
   // Before anything is painted, so a change of mode is one change.
   useLayoutEffect(() => { wearTone(tone) }, [tone])
   useEffect(() => void keepWhatWasAsked(), [])
+  // Fetched ahead, so that writing still works when the connection goes before the first page was opened.
+  useEffect(() => {
+    const timer = setTimeout(() => void Promise.allSettled([loadPage(), loadPages()]), 1500)
+    return () => clearTimeout(timer)
+  }, [])
   useEffect(() => {
     document.title = `${unread ? `(${unread}) ` : ''}${title} · ${workspace.name}`
   }, [title, workspace.name, unread])
@@ -79,6 +87,7 @@ export function Shell() {
           {page ? <PageBar page={page} /> : theirs ? <SharedPageBar page={theirs} /> : <p className="topbar-title truncate">{title}</p>}
           <div className="topbar-end">
             {!dock && <IconButton className="only-narrow" label="Search" icon={<Search />} onClick={() => openDialog({ type: 'palette' })} />}
+            <SyncStatus />
             <Notifications />
             <Button variant="ghost" className="ask-button" icon={<Sparkle aria-hidden />} onClick={() => openDialog({ type: 'assistant' })}><span>Ask Orbyt</span></Button>
             <Button variant={page || theirs ? 'secondary' : 'primary'} className="new-button" icon={<Plus aria-hidden />} onClick={() => openDialog({ type: 'new-page' })}><span>New page</span></Button>

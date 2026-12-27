@@ -1,5 +1,7 @@
-import { api } from '../lib/api'
+import { api, calls } from '../lib/api'
 import { ApiError, errorMessage } from '../lib/http'
+import { closeOutbox, onSync, openOutbox, rememberAccount, sync, write } from '../offline/outbox'
+import { newBlock } from '../editor/blocks'
 import { currentRoute, navigate, pagePath } from '../lib/router'
 import type {
   DashboardLayout, Deadline, InterfaceSettings, Mode, ModeInfo, Notification, Page, Recipe, SharedMode, SharedPage, SidebarSection, Task, User, Workspace,
@@ -67,10 +69,13 @@ export async function loadWorkspace() {
   patch({ status: 'loading', error: undefined })
   try {
     const { user, workspace, settings, pages, tasks, deadlines, recipes, modes, shared, sharedModes, notifications } = await bootstrap()
-    documents.setUser(user.id)
+    await openOutbox(user.id)
+    rememberAccount({ userId: user.id, name: user.name || user.email, mode: settings.active_mode })
     workspaceStore.set({ status: 'ready', user, workspace, settings, pages, tasks, deadlines, recipes, modes, shared, sharedModes, notifications })
     announceInvites(notifications)
     watchForNews()
+    // What was made on this device without a connection, now or on an earlier day.
+    void sync()
   } catch (err) {
     patch({ status: 'error', error: errorMessage(err) })
   }
@@ -82,6 +87,7 @@ export function clearWorkspace() {
   connectionsStore.set(null)
   clearHolidays()
   documents.clear()
+  closeOutbox()
   workspaceStore.set(empty)
 }
 
@@ -158,6 +164,16 @@ const onReturn = () => {
 document.addEventListener('visibilitychange', onReturn)
 for (const kind of ['pointerdown', 'keydown'] as const) window.addEventListener(kind, () => { if (Date.now() - lastTouch > IDLE_MS) onReturn(); else lastTouch = Date.now() }, { passive: true, capture: true })
 
+onSync({
+  async done() {
+    if (get().status !== 'ready') return
+    await documents.retryAll()
+    for (const page of get().pages) documents.peek(page.id)?.refresh()
+    await refresh('pages', 'tasks', 'deadlines')
+  },
+  settleText: (pageId) => documents.settle(pageId),
+})
+
 let taskTimer: ReturnType<typeof setTimeout> | undefined
 function scheduleTaskRefresh() {
   clearTimeout(taskTimer)
@@ -191,11 +207,18 @@ const replacePage = (page: Page) => patch({ pages: get().pages.map((p) => (p.id 
 export const dashboardFor = (settings: InterfaceSettings, mode: Mode): DashboardLayout =>
   settings.mode_preferences[mode]?.dashboard_layout ?? settings.dashboard_layout
 
+const taskOn = (page: Page, block: Pick<Task, 'id' | 'content' | 'properties'>): Task => ({
+  id: block.id, page_id: page.id, content: block.content, properties: block.properties, page_title: page.title, page_icon: page.icon, page_mode: page.mode, updated_at: new Date().toISOString(),
+})
+const describe = (changes: Partial<Page>, before?: Page) =>
+  changes.title !== undefined ? `Rename “${before?.title ?? 'page'}” to “${changes.title}”` : changes.mode !== undefined ? `Move “${before?.title ?? 'page'}” to ${changes.mode}` : `Change “${before?.title ?? 'page'}”`
+
 export const actions = {
   async setMode(mode: Mode) {
     const { settings } = get()
     if (settings.active_mode === mode) return
-    await optimistic({ settings: { ...settings, active_mode: mode } }, () => api.settings.setMode(mode))
+    await optimistic({ settings: { ...settings, active_mode: mode } }, () => write({ ...calls.setMode(mode), label: `Switch to ${mode}`, about: [] }))
+    if (get().settings.active_mode === mode) rememberAccount({ userId: get().user.id, name: get().user.name || get().user.email, mode })
   },
 
   // Modes. These throw, so that a form can show what is wrong next to the field.
@@ -278,9 +301,21 @@ export const actions = {
 
   // Pages
   async createPage(input: Parameters<typeof api.pages.create>[0], { open = true } = {}): Promise<Page> {
-    const { page } = await api.pages.create({ id: crypto.randomUUID(), ...input })
+    const blocks = (input.initialBlocks ?? []).map((b) => ({ ...b, id: crypto.randomUUID() }))
+    const id = crypto.randomUUID()
+    const title = input.title.trim() || 'Untitled'
+    const answer = await write<{ page: Page }>({
+      ...calls.createPage({ id, ...input, initialBlocks: blocks }), label: `New page “${title}”`,
+      about: [id, ...(input.parent_page_id ? [input.parent_page_id] : [])], makes: { pageId: id, blocks: blocks.length ? blocks : [newBlock()] },
+    })
+    const now = new Date().toISOString()
+    const page: Page = answer?.page ?? {
+      id, title, content: blocks.map((b) => b.content).join(' ').slice(0, 200), icon: input.icon ?? '📄', mode: input.mode ?? 'Personal', parent_page_id: input.parent_page_id ?? null,
+      pinned: false, revision: 0, created_at: now, updated_at: now,
+    }
     patch({ pages: [...get().pages.filter((p) => p.id !== page.id), page] })
-    if (input.initialBlocks?.some((b) => b.type === 'checklist')) void refresh('tasks')
+    if (answer) { if (blocks.some((b) => b.type === 'checklist')) void refresh('tasks') }
+    else patch({ tasks: [...blocks.filter((b) => b.type === 'checklist' && b.content.trim()).map((b) => taskOn(page, b)), ...get().tasks] })
     if (open) {
       void actions.setMode(page.mode)
       navigate(pagePath(page.id))
@@ -289,8 +324,12 @@ export const actions = {
   },
   async updatePage(id: string, changes: Partial<Pick<Page, 'title' | 'icon' | 'mode' | 'parent_page_id'>>) {
     const pages = get().pages.map((p) => (p.id === id ? { ...p, ...changes } : p))
-    const result = await optimistic({ pages }, () => api.pages.update(id, changes))
-    if (!result) return false
+    const before = get().pages.find((p) => p.id === id)
+    const base = before && Object.fromEntries(Object.keys(changes).map((k) => [k, before[k as keyof typeof changes]]))
+    const outcome = await optimistic({ pages }, async () => ({ result: await write<{ page: Page; alsoMoved?: string[] }>({ ...calls.updatePage(id, changes), base, label: describe(changes, before), about: [id] }) }))
+    if (!outcome) return false
+    const { result } = outcome
+    if (!result) return true
     replacePage(result.page)
     const moved = new Set(result.alsoMoved)
     if (moved.size) patch({ pages: get().pages.map((p) => (moved.has(p.id) ? { ...p, mode: result.page.mode } : p)) })
@@ -305,7 +344,7 @@ export const actions = {
   },
   async togglePin(page: Page) {
     const pages = get().pages.map((p) => (p.id === page.id ? { ...p, pinned: !page.pinned } : p))
-    await optimistic({ pages }, () => api.pages.pin(page.id, !page.pinned))
+    await optimistic({ pages }, () => write({ ...calls.pin(page.id, !page.pinned), label: `${page.pinned ? 'Unpin' : 'Pin'} “${page.title}”`, about: [page.id] }))
   },
   async trashPage(page: Page) {
     try {
@@ -347,22 +386,39 @@ export const actions = {
     // An unsaved edit to the same page must reach the server first.
     const doc = documents.peek(task.page_id)
     await doc?.flush()
-    const done = await optimistic({ tasks }, () => api.tasks.toggle(task.id, checked))
-    if (done) doc?.refresh()
+    const done = await optimistic({ tasks }, async () => ({ sent: await write({ ...calls.toggleTask(task.id, checked), label: `${checked ? 'Tick' : 'Untick'} “${task.content.slice(0, 60)}”`, about: [task.id, task.page_id] }) }))
+    if (done?.sent) doc?.refresh()
+    // An open page can’t ask for the change until there is a connection, so it is told.
+    else if (done) doc?.tick(task.id, checked)
     else void refresh('tasks')
   },
   async addTask(pageId: string, content: string) {
     const doc = documents.peek(pageId)
     await doc?.flush()
-    await api.pages.addTask(pageId, content)
-    doc?.refresh()
-    await refresh('tasks')
-    toast(`Added to “${get().pages.find((p) => p.id === pageId)?.title ?? 'page'}”`)
+    const page = get().pages.find((p) => p.id === pageId)
+    const block = newBlock('checklist', content, { checked: false })
+    // Text that is still waiting on an open page takes the task along.
+    if (doc?.hasUnsaved) doc.append([block])
+    else {
+      const sent = await write({ ...calls.addTask(pageId, block.id, content), label: `New task “${content.slice(0, 60)}”`, about: [pageId, block.id] })
+      if (sent) {
+        doc?.refresh()
+        await refresh('tasks')
+      }
+    }
+    if (page && !get().tasks.some((t) => t.id === block.id)) patch({ tasks: [taskOn(page, block), ...get().tasks] })
+    toast(`Added to “${page?.title ?? 'page'}”`)
   },
 
   // Deadlines
   async saveDeadline(input: { title: string; due_date: string; mode: Mode }, id?: string) {
-    const { deadline } = id ? await api.deadlines.update(id, input) : await api.deadlines.create(input)
+    const before = id ? get().deadlines.find((d) => d.id === id) : undefined
+    const made = id ?? crypto.randomUUID()
+    const answer = await write<{ deadline: Deadline }>({
+      ...(id ? { ...calls.updateDeadline(id, input), base: before && { title: before.title, due_date: before.due_date, mode: before.mode } } : calls.createDeadline({ id: made, ...input })),
+      label: `Deadline “${input.title}”`, about: [made],
+    })
+    const deadline: Deadline = answer?.deadline ?? { status: 'pending', ...before, id: made, ...input }
     const next = [...get().deadlines.filter((d) => d.id !== deadline.id), deadline]
     patch({ deadlines: next.sort((a, b) => a.due_date.localeCompare(b.due_date)) })
     return deadline
@@ -371,13 +427,13 @@ export const actions = {
     const status: Deadline['status'] = deadline.status === 'pending' ? 'completed' : 'pending'
     const deadlines = get().deadlines.map((d) => (d.id === deadline.id ? { ...d, status } : d))
     if (status === 'completed') pulse(!deadlines.some((d) => d.mode === deadline.mode && d.status === 'pending'))
-    await optimistic({ deadlines }, () => api.deadlines.update(deadline.id, { status }))
+    await optimistic({ deadlines }, () => write({ ...calls.updateDeadline(deadline.id, { status }), base: { status: deadline.status }, label: `${status === 'completed' ? 'Finish' : 'Reopen'} “${deadline.title}”`, about: [deadline.id] }))
   },
   async deleteDeadline(deadline: Deadline) {
     const deadlines = get().deadlines.filter((d) => d.id !== deadline.id)
-    const done = await optimistic({ deadlines }, () => api.deadlines.remove(deadline.id))
+    const { title, due_date, mode, status } = deadline
+    const done = await optimistic({ deadlines }, async () => ({ sent: await write({ ...calls.deleteDeadline(deadline.id), base: { title, due_date, mode, status }, label: `Delete “${title}”`, about: [deadline.id] }) }))
     if (done) {
-      const { title, due_date, mode } = deadline
       toast(`Deleted “${title}”`, { action: { label: 'Undo', run: () => void actions.saveDeadline({ title, due_date, mode }).catch((e) => toastError(errorMessage(e))) } })
     }
   },

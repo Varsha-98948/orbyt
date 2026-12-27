@@ -7,9 +7,22 @@ import { sharingRoutes } from './routes/sharing.js';
 import { recipeRoutes } from './routes/recipes.js';
 import { connectionRoutes } from './routes/connections.js';
 import { createCalendarFetcher, createSender } from './lib/outbound.js';
+import { operationOf, rememberOperation, wasCarriedOut } from './lib/operations.js';
 import { createHolidays } from './services/holidays.js';
+import { createReleases } from './services/releases.js';
 import { TOKEN, calendarFeed, readPayload, receiveHook } from './services/connections.js';
 import { readLinkedPage } from './services/sharing.js';
+
+/**
+ * Where the desktop app's own files come from on Windows. (macOS and Linux use tauri://localhost, which Neon Auth refuses.) Its requests are answered across origins.
+ * They carry a token and never a cookie, so another program that uses the same names gains nothing.
+ */
+export const DESKTOP_ORIGINS = ['https://tauri.localhost'];
+const DESKTOP_HEADERS = {
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Operation-Id, X-Operation-Again',
+  'Access-Control-Max-Age': '7200',
+};
 
 /**
  * Builds the API request handler.
@@ -22,9 +35,10 @@ import { readLinkedPage } from './services/sharing.js';
  * @param {() => Date} [deps.now]
  * @param {ReturnType<typeof createSender>} [deps.send] Posts to other websites.
  * @param {ReturnType<typeof createHolidays>} [deps.holidays] Reads the holidays of a country.
+ * @param {ReturnType<typeof createReleases>} [deps.releases] Finds the newest desktop app.
  * @param {{ perUser?: number, perClient?: number, perHook?: number }} [deps.limits] Requests per minute.
  */
-export function createApi({ db, authenticate, logger, scheduler, now = () => new Date(), send = createSender(), holidays = createHolidays({ fetchCalendar: createCalendarFetcher(), onProblem: (err) => logger.warn('holidays could not be read', describeError(err)) }), limits = {} }) {
+export function createApi({ db, authenticate, logger, scheduler, now = () => new Date(), send = createSender(), holidays = createHolidays({ fetchCalendar: createCalendarFetcher(), onProblem: (err) => logger.warn('holidays could not be read', describeError(err)) }), releases = createReleases({ onProblem: (err) => logger.warn('releases could not be read', describeError(err)) }), limits = {} }) {
   const router = new Router();
   workspaceRoutes(router, holidays);
   pageRoutes(router);
@@ -43,6 +57,15 @@ export function createApi({ db, authenticate, logger, scheduler, now = () => new
   return async function handleApi(req, res) {
     const target = new URL(req.url ?? '/', 'http://internal');
     if (target.pathname !== '/api' && !target.pathname.startsWith('/api/')) return false;
+
+    const origin = String(req.headers.origin ?? '');
+    if (DESKTOP_ORIGINS.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, { ...DESKTOP_HEADERS, Vary: 'Origin' }).end();
+        return true;
+      }
+    }
 
     const started = performance.now();
     const requestId = newRequestId();
@@ -78,6 +101,14 @@ export function createApi({ db, authenticate, logger, scheduler, now = () => new
         return true;
       }
 
+      if (target.pathname === '/api/download' && req.method === 'GET') {
+        const found = await releases();
+        // Kept by the hosting platform's own cache, where there is one, so that GitHub is asked less often.
+        if (found.known) res.setHeader('CDN-Cache-Control', 'max-age=300, stale-while-revalidate=3600');
+        sendJson(res, 200, { ok: true, ...found });
+        return true;
+      }
+
       const hook = /^\/api\/hooks\/([^/]+)$/.exec(target.pathname);
       if (hook && req.method === 'POST') {
         const wait = TOKEN.test(hook[1]) ? limitHook(hook[1]) : null;
@@ -103,9 +134,16 @@ export function createApi({ db, authenticate, logger, scheduler, now = () => new
       if (!route) throw new HttpError(404, 'not_found', 'There is nothing at this address.');
       if ('allowed' in route) throw new HttpError(405, 'method_not_allowed', 'This action is not supported here.');
 
+      const operation = operationOf(req);
+      if (operation?.again && (await wasCarriedOut(db, user.id, operation.id))) {
+        sendJson(res, 200, { ok: true, repeated: true });
+        return true;
+      }
       const result = await route.handler({
         db, user, now, scheduler, logger, send, params: route.params, query: target.searchParams, body: () => readJson(req),
       });
+      // The change itself has been made, so failing to note it down must not look like a failure.
+      if (operation) await rememberOperation(db, user.id, operation.id).catch((err) => logger.warn('operation was not remembered', { requestId, ...describeError(err) }));
       const { status = 200, ...data } = result;
       sendJson(res, status, { ok: true, ...data });
     } catch (err) {

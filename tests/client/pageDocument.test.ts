@@ -3,6 +3,8 @@ import { configureHttp } from '../../src/lib/http'
 import { newBlock } from '../../src/editor/blocks'
 import { PageDocument, documents, guardUnsavedText } from '../../src/editor/pageDocument'
 import type { Block } from '../../src/lib/types'
+import { closeOutbox, hasWaiting, openOutbox, replaceStore } from '../../src/offline/outbox'
+import { memoryStore } from './fixtures/memoryStore'
 
 /** Stands in for the server, with the same version rules. Its real behaviour is covered by the server tests. */
 class FakeServer {
@@ -46,7 +48,7 @@ let doc: PageDocument
 const offline = () => Promise.reject(new TypeError('Failed to fetch'))
 const error500 = () => new Response(JSON.stringify({ ok: false, error: 'Something went wrong' }), { status: 500 })
 const open = async () => {
-  const d = new PageDocument('page', 'user')
+  const d = new PageDocument('page')
   const loading = d.load()
   await vi.advanceTimersByTimeAsync(50)
   await loading
@@ -58,6 +60,9 @@ const stored = () => server.blocks.map((b) => b.content).join('|')
 beforeEach(async () => {
   vi.useFakeTimers()
   localStorage.clear()
+  closeOutbox()
+  replaceStore(memoryStore())
+  await openOutbox('user')
   server = new FakeServer()
   vi.stubGlobal('fetch', server.fetch)
   configureHttp({ getToken: async () => 'token', onSessionExpired: () => {} })
@@ -86,7 +91,6 @@ describe('saving', () => {
   })
 
   it('keeps text typed just before leaving the page', async () => {
-    documents.setUser('user')
     const d = documents.open('page')
     await vi.advanceTimersByTimeAsync(50)
     const close = d.subscribe(() => {})
@@ -108,7 +112,6 @@ describe('saving', () => {
   })
 
   it('saves with a request that outlives the tab when it is closed', async () => {
-    documents.setUser('user')
     const stop = guardUnsavedText()
     const d = documents.open('page')
     await vi.advanceTimersByTimeAsync(50)
@@ -173,7 +176,7 @@ describe('when saving fails', () => {
     expect(doc.getState().blocks[0].content).toBe('before refresh')
     await vi.advanceTimersByTimeAsync(100)
     expect(stored()).toBe('before refresh')
-    expect(localStorage.length).toBe(0)
+    expect(hasWaiting()).toBe(false)
   })
 
   it('recognises its own save when only the answer was lost', async () => {
@@ -261,6 +264,51 @@ describe('when the page changed somewhere else', () => {
     doc = await open()
     expect(doc.getState().save).toBe('conflict')
     expect(stored()).toBe('newer')
+  })
+
+  it('still asks after more was typed during the conflict and the browser was refreshed', async () => {
+    server.fail = offline
+    type('draft')
+    await vi.advanceTimersByTimeAsync(800)
+    doc.dispose()
+    server.fail = null
+    changeElsewhere('newer')
+    doc = await open()
+    type('draft, and more')
+    await vi.advanceTimersByTimeAsync(50)
+    doc.dispose()
+    doc = await open()
+    expect(doc.getState()).toMatchObject({ save: 'conflict' })
+    expect(doc.getState().blocks[0].content).toBe('draft, and more')
+    expect(stored()).toBe('newer')
+  })
+
+  it('merges an unsaved draft with a newer page when they touch different parts', async () => {
+    server.blocks = [newBlock('paragraph', 'a'), newBlock('paragraph', 'b')]
+    doc = await open()
+    server.fail = offline
+    type('a, mine')
+    await vi.advanceTimersByTimeAsync(800)
+    doc.dispose()
+    server.fail = null
+    server.blocks = [server.blocks[0], { ...server.blocks[1], content: 'b, theirs' }]
+    server.revision++
+    doc = await open()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(stored()).toBe('a, mine|b, theirs')
+  })
+
+  it('opens a page without a connection when text of it is waiting', async () => {
+    server.fail = offline
+    type('on the train')
+    await vi.advanceTimersByTimeAsync(800)
+    doc.dispose()
+    doc = await open()
+    expect(doc.getState()).toMatchObject({ status: 'ready', save: 'offline' })
+    type('on the train, still')
+    server.fail = null
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(stored()).toBe('on the train, still')
   })
 })
 

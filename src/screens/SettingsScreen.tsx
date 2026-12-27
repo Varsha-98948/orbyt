@@ -6,6 +6,7 @@ import { toDateString } from '../lib/dates'
 import { downloadJson } from '../lib/download'
 import { errorMessage } from '../lib/http'
 import { documents } from '../editor/pageDocument'
+import { emptyOutbox } from '../offline/outbox'
 import { confirm, toast, toastError } from '../state/feedback'
 import { signOut } from '../state/session'
 import { MAX_MODES } from '../lib/modes'
@@ -243,6 +244,7 @@ function Data() {
     try {
       await api.workspace.remove(workspace.name)
       documents.discardAll()
+      await emptyOutbox()
       await loadWorkspace()
       toast('Your workspace is empty')
     } catch (err) {

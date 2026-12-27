@@ -1,4 +1,5 @@
 import { Suspense, lazy } from 'react'
+import WaitingDialog from '../offline/WaitingList'
 import { closeDialog, useDialog } from '../state/ui'
 import { DeadlineDialog, NewPageDialog, NewTaskDialog } from '../dialogs/CreateDialogs'
 
@@ -32,6 +33,7 @@ export function DialogHost() {
       {dialog.type === 'mode' && <ModeDialog {...props} mode={dialog.mode} focus={dialog.focus} />}
       {dialog.type === 'look' && <LookDialog {...props} part={dialog.part} />}
       {dialog.type === 'help' && <HelpDialog {...props} />}
+      {dialog.type === 'waiting' && <WaitingDialog {...props} />}
       {dialog.type === 'share' && <ShareDialog {...props} thing={{ pageId: dialog.pageId }} />}
       {dialog.type === 'share-mode' && <ShareDialog {...props} thing={{ mode: dialog.mode }} />}
       {dialog.type === 'rename' && <RenameDialog {...props} pageId={dialog.pageId} />}

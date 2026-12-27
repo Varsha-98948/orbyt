@@ -366,3 +366,12 @@ export interface Bootstrap {
   sharedModes: SharedMode[]
   notifications: Notification[]
 }
+
+export interface DesktopRelease {
+  version: string
+  publishedAt: string
+  notes: string
+  /** The release on GitHub. */
+  page: string
+  windows: { url: string; name: string; size: number; sha256: string | null }
+}

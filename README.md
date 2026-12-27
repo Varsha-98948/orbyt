@@ -12,6 +12,8 @@ One workspace for notes, tasks, deadlines and routines, split into modes you mak
 - **Notifications** when someone shares, opens or edits a page, when something is due, and when an automation fails
 - **Study with ChatGPT**: a small notepad stays on top of ChatGPT. Copied answers go into your page with their headings, tables, formulas and code
 - **The look**: six quiet themes and eight worlds, each dark and light, with your own colours, fonts, corners and sizes on top. Save a look, or send it to a friend as a code
+- **Without a connection** you can keep writing. Changes stay on the device, are shown as such, and are sent when you're back
+- **On the desktop**: the same Orbyt as a Windows app
 - **Help**: a tour, a searchable guide and a list of shortcuts, one press of `?` away
 
 ## Run it
@@ -36,9 +38,10 @@ To use a Neon **development** branch instead, fill in `.env.local` as shown in [
 | `npm test` | Unit and API tests, on a real Postgres and a real sign-in server in memory |
 | `npm run test:e2e` | Browser tests against the production build |
 | `npm run build` | Production build. Needs `VITE_NEON_AUTH_URL` |
+| `npm run desktop:dev` | The desktop app on top of the local server. Needs Rust. See [docs/DESKTOP.md](docs/DESKTOP.md) |
 
 For the browser tests, the installed Chrome is used; in CI, Playwright's own browser is. CI runs all of these on every pull request and never deploys.
 
 ## How it is built
 
-A React single-page app and a small Node server in one process, with Neon Postgres and Neon Auth. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for going live.
+A React single-page app and a small Node server in one process, with Neon Postgres and Neon Auth. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for going live, and [docs/DESKTOP.md](docs/DESKTOP.md) for the desktop app and its releases.

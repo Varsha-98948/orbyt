@@ -1,5 +1,5 @@
 import {
-  Bell, CalendarPlus, ChartNoAxesColumn, CircleQuestionMark, Compass, ExternalLink, FilePlus2, FileText, History, House, Link2, ListPlus, MessagesSquare, Mic, Orbit, Palette, PanelLeft, Pencil, Plug, Settings, SlidersHorizontal,
+  Bell, CalendarPlus, ChartNoAxesColumn, CircleQuestionMark, Compass, ExternalLink, FilePlus2, FileText, History, House, Link2, ListPlus, MessagesSquare, MonitorDown, Mic, Orbit, Palette, PanelLeft, Pencil, Plug, Settings, SlidersHorizontal,
   Sparkle, Trash2, UserRoundPlus, UsersRound, Waypoints, Workflow, type LucideIcon,
 } from 'lucide-react'
 import { customizingStore, openDialog, panelStore, tourStore } from '../state/ui'
@@ -7,6 +7,7 @@ import { workspaceStore } from '../state/workspace'
 import { openPad } from '../study/pad'
 import { switchMode } from '../ui/reveal'
 import { currentRoute, navigate } from './router'
+import { isDesktop } from './platform'
 import { TOOLS, openTool } from './tools'
 import { MAX_MODES } from './modes'
 import type { Mode } from './types'
@@ -51,6 +52,7 @@ const COMMANDS: Command[] = [
   { id: 'automation:history', label: 'Automation history', group: 'Go to', icon: Bell, keywords: 'runs log', run: () => navigate('/automations/history') },
   { id: 'automation:connections', label: 'Connected websites', group: 'Go to', icon: Plug, keywords: 'discord slack zapier make ifttt n8n webhook calendar integrations', run: () => navigate('/automations/connections') },
   { id: 'workspace:view-analytics', label: 'Insights', group: 'Go to', icon: ChartNoAxesColumn, keywords: 'analytics statistics', key: { ctrlShift: 'A' }, run: () => navigate('/insights') },
+  { id: 'nav:download', label: 'Get the desktop app', group: 'Go to', icon: MonitorDown, keywords: 'download windows install computer', available: () => !isDesktop, run: () => navigate('/download') },
   { id: 'nav:open-settings', label: 'Settings', group: 'Go to', icon: Settings, keywords: 'account preferences password theme', run: () => navigate('/settings') },
 
   { id: 'mode:create', label: 'New mode', group: 'Mode', icon: Orbit, keywords: 'add space context college office', available: () => workspaceStore.get().modes.length < MAX_MODES, run: () => openDialog({ type: 'mode' }) },

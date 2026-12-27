@@ -11,7 +11,7 @@ export function SaveStatus({ state }: { state: DocumentState }) {
       <span role="status" className="save-status-text">
         {save === 'saved' && <><Check aria-hidden />Saved</>}
         {(save === 'saving' || save === 'unsaved') && <span aria-hidden>Saving…</span>}
-        {save === 'offline' && <><CloudOff aria-hidden />Offline</>}
+        {save === 'offline' && <><CloudOff aria-hidden />On this device</>}
         {save === 'error' && <><TriangleAlert aria-hidden />Not saved</>}
         {save === 'conflict' && <><TriangleAlert aria-hidden />Two versions</>}
       </span>

@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { wearTone } from '../lib/modes'
+import { isDesktop, siteUrl } from '../lib/platform'
+import { Link } from '../ui/Link'
 import { authClient, authErrorMessage } from '../lib/auth'
 import { navigate, usePath } from '../lib/router'
 import { useStore } from '../state/feedback'
@@ -55,7 +57,7 @@ function AuthFrame({ children }: { children: React.ReactNode }) {
   useLayoutEffect(() => { wearTone('indigo') }, [])
   return (
     <div className="auth">
-      <main className="auth-sheet"><p className="auth-brand"><OrbytMark />Orbyt</p><div className="auth-form">{children}</div></main>
+      <main className="auth-sheet"><p className="auth-brand"><OrbytMark />Orbyt</p><div className="auth-form">{children}</div>{!isDesktop && <p className="auth-more"><Link to="/download">Orbyt for Windows</Link></p>}</main>
       <aside className="auth-art sky" style={sunlight()} aria-hidden><Backdrop /><p><Today /></p><i className="auth-edge lit" /></aside>
     </div>
   )
@@ -118,7 +120,7 @@ function ForgotForm({ email, setEmail, back }: { email: string; setEmail: (v: st
         className="form"
         onSubmit={(e) => {
           e.preventDefault()
-          void submit(() => authClient.requestPasswordReset({ email: email.trim(), redirectTo: `${window.location.origin}/reset-password` }), () => setSent(true))
+          void submit(() => authClient.requestPasswordReset({ email: email.trim(), redirectTo: `${siteUrl}/reset-password` }), () => setSent(true))
         }}
       >
         <Field label="Email"><input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" autoFocus /></Field>

@@ -33,10 +33,17 @@ function cutShort(press: PointerEvent) {
   const root = document.documentElement
   if (press.target !== root) return
   current?.skipTransition()
+  const pressed = document.elementFromPoint(press.clientX, press.clientY)
+  if (!pressed || pressed === root) return
+  // A swipe or a drag begins with the press itself, so that is passed on too, and not only the click after it.
+  pressed.dispatchEvent(new PointerEvent('pointerdown', press))
+  // A finger keeps reporting to where it came down.
+  if (press.pointerType !== 'mouse') pressed.setPointerCapture(press.pointerId)
+  const control = pressed.closest<HTMLElement>('button, a, label, input') ?? pressed
   root.addEventListener('click', (e) => {
     if (e.target !== root) return
     const under = document.elementFromPoint(e.clientX, e.clientY)
-    if (under instanceof HTMLElement && under !== root) under.click()
+    if (under && control.contains(under) && control instanceof HTMLElement) control.click()
   }, { once: true })
 }
 

@@ -1,3 +1,4 @@
+import { siteUrl } from './platform'
 import { createStore, useStore } from '../state/feedback'
 
 export type Route =
@@ -8,6 +9,7 @@ export type Route =
   | { name: 'automations'; view: 'recipes' | 'history' | 'connections' }
   | { name: 'insights' }
   | { name: 'settings' }
+  | { name: 'download' }
   | { name: 'reset-password' }
   | { name: 'linked-page'; token: string }
   | { name: 'not-found' }
@@ -25,7 +27,7 @@ export function parseRoute(pathname: string): Route {
   }
   if (first === 'automations' && (!second || second === 'history' || second === 'connections')) return { name: 'automations', view: second === 'history' || second === 'connections' ? second : 'recipes' }
   if (first === 's' && second) return { name: 'linked-page', token: second }
-  if (!second && (first === 'shared' || first === 'insights' || first === 'settings' || first === 'reset-password')) return { name: first }
+  if (!second && (first === 'shared' || first === 'insights' || first === 'settings' || first === 'download' || first === 'reset-password')) return { name: first }
   return { name: 'not-found' }
 }
 
@@ -39,9 +41,9 @@ export function navigate(path: string, { replace = false } = {}) {
 }
 
 export const pagePath = (id: string) => `/pages/${id}`
-export const linkFor = (token: string) => `${window.location.origin}/s/${token}`
+export const linkFor = (token: string) => `${siteUrl}/s/${token}`
 /** Where other websites start a recipe. */
-export const hookAddress = (token: string) => `${window.location.origin}/api/hooks/${token}`
+export const hookAddress = (token: string) => `${siteUrl}/api/hooks/${token}`
 export const currentRoute = () => parseRoute(pathStore.get())
 export const usePath = () => useStore(pathStore)
 export const useRoute = (): Route => parseRoute(usePath())

@@ -1,6 +1,7 @@
 import { ArrowRight, CalendarDays, Copy, Ellipsis, Pencil, Plus, Send, Trash2, Webhook } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { siteUrl } from '../lib/platform'
 import { SITES } from '../lib/connections'
 import { copy } from '../lib/copy'
 import { timeAgo } from '../lib/dates'
@@ -108,7 +109,7 @@ function Incoming() {
 
 function Calendar({ address }: { address: string | null }) {
   const [busy, setBusy] = useState(false)
-  const url = address && `${window.location.origin}/api/calendar/${address}.ics`
+  const url = address && `${siteUrl}/api/calendar/${address}.ics`
   const change = async (on: boolean) => {
     if (!on && !(await confirm({ title: 'Stop sharing your deadlines?', body: 'Calendars that use this address stop updating. Turning it on again makes a new address.', action: 'Stop sharing' }))) return
     setBusy(true)

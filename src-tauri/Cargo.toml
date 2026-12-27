@@ -1,0 +1,24 @@
+[package]
+name = "orbyt"
+version = "1.0.0"
+description = "Orbyt for the desktop"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = [] }
+tauri-plugin-opener = "2.7"
+tauri-plugin-single-instance = "2.5"
+# SQLite is compiled in, so nothing has to be installed next to Orbyt.
+rusqlite = { version = "0.40", features = ["bundled"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
