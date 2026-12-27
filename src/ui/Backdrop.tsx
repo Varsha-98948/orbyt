@@ -19,6 +19,13 @@ const TRAIL = 12
 /** Drawn at one pixel per CSS pixel: these are soft, or made of squares anyway. */
 const COARSE: ReadonlySet<Look> = new Set(['obsidian', 'clay', 'arcade', 'desktop', 'ink'])
 
+/** Drivers that draw on the processor. Some browsers call them fast all the same. */
+const ON_PROCESSOR = /swiftshader|llvmpipe|softpipe|software|basic render/i
+const drawnByProcessor = (gl: WebGL2RenderingContext) => {
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  return ON_PROCESSOR.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)))
+}
+
 /** Reads a colour token as three numbers, whatever it is mixed from. */
 function readColor(probe: CanvasRenderingContext2D, el: HTMLElement, token: string): [number, number, number] {
   el.style.color = `var(${token})`
@@ -64,7 +71,7 @@ function start(canvas: HTMLCanvasElement, scene: string, { small }: { small: boo
   let near = 0
   const target = { x: -999, y: -999, near: 0 }
   const pointer = { x: -999, y: -999 }
-  const calm = !quick || still() || styleStore.get().motion !== undefined
+  const calm = !quick || drawnByProcessor(quick) || still() || styleStore.get().motion !== undefined
   const color = document.createElement('i')
   color.hidden = true
   canvas.parentElement!.append(color)

@@ -79,6 +79,7 @@ The cloud is the only complete copy. A device keeps nothing but what it has not 
 
 - **With a connection** a change goes straight to the server, as before, with an id in `X-Operation-Id`. The server notes the id once the change is made (`workspace_operations`, kept for 90 days).
 - **Without one** the change is stored first and then shown: in IndexedDB in a browser, in SQLite in the desktop app. This covers new pages, page text, names, icons, moves and pins, tasks, deadlines and switching modes. Everything else says that it needs a connection.
+- **When a page is closed or reloaded**, there is no time to wait for either. Whatever may not be stored yet is written to `localStorage` in one step, and the next start takes it over from there.
 - **Afterwards** the changes are sent in order, one tab at a time. A second try carries `X-Operation-Again`, and the server answers without repeating what it has done. Passing faults are tried again after 2 to 60 seconds, only while something waits.
 - **Conflicts.** Each change carries what its fields held before. If one holds something else by now, the server answers 409 and the person chooses. Later changes to the same thing wait for that. Page text keeps its own rules (see above): merged when different blocks changed, asked about otherwise.
 - **Whose it is.** Entries are stored and read per person, and are sent only when the sign-in token is that person's. Signing out leaves them on the device for next time, after a warning.

@@ -24,6 +24,38 @@ test('typing and reloading at once keeps the text', async ({ page, email }) => {
   await saved(page)
 })
 
+test('text typed while a save is on its way and the device is slow to store survives a reload', async ({ page, email }) => {
+  expect(email).toBeTruthy()
+  await newPage(page, 'Slow device')
+  page.on('dialog', (d) => void d.accept())
+  // Everything that wants to write waits behind this, as on a computer that can hardly keep up.
+  await page.evaluate(() => new Promise<void>((ready) => {
+    const open = indexedDB.open('orbyt-outbox')
+    open.onsuccess = () => {
+      const store = open.result.transaction('operations', 'readwrite').objectStore('operations')
+      const hold = () => { store.count().onsuccess = hold }
+      hold()
+      ready()
+    }
+  }))
+  let first = true
+  let began = () => {}
+  const sending = new Promise<void>((resolve) => (began = resolve))
+  await page.route(SAVE, async (r) => {
+    if (r.request().method() !== 'PUT' || !first) return r.continue()
+    first = false
+    began()
+    await new Promise((f) => setTimeout(f, 1500))
+    await r.continue().catch(() => {}) // The page it came from is gone.
+  })
+  await block(page).pressSequentially('First words')
+  await sending
+  await block(page).pressSequentially(', and the rest')
+  await page.reload()
+  await expect(block(page)).toHaveValue('First words, and the rest')
+  await saved(page)
+})
+
 test('fast typing on a slow network ends with every character stored, one save at a time', async ({ page, email }) => {
   expect(email).toBeTruthy()
   await newPage(page, 'Slow')

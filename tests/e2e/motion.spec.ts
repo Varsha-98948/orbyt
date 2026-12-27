@@ -250,6 +250,31 @@ test.describe('with a finger', () => {
   })
 })
 
+for (const [driver, moves] of [['ANGLE (NVIDIA, NVIDIA GeForce RTX 3060)', true], ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device), SwiftShader driver)', false], ['llvmpipe (LLVM 17.0.6, 256 bits)', false]] as const) {
+  test(`the background ${moves ? 'moves with' : 'holds still without'} a graphics card: ${driver}`, async ({ page }) => {
+    // Browsers may call any of them fast, so only the name is changed, and every picture is counted.
+    await page.addInitScript((driver) => {
+      const Gl = WebGL2RenderingContext.prototype
+      const { getParameter, drawArrays } = Gl
+      Gl.getParameter = function (name) { return name === 0x9246 ? driver : getParameter.call(this, name) }
+      Gl.drawArrays = function (...a) { Object.assign(window, { pictures: ((window as { pictures?: number }).pictures ?? 0) + 1 }); drawArrays.apply(this, a) }
+      const { getContext } = HTMLCanvasElement.prototype
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, options?: object) { return getContext.call(this, kind, { ...options, failIfMajorPerformanceCaveat: false }) } as typeof getContext
+    }, driver)
+    await page.goto('/')
+    await expect(page.locator('.backdrop canvas')).toBeAttached()
+    const pictures = () => page.evaluate(() => (window as { pictures?: number }).pictures ?? 0)
+    await expect.poll(pictures).toBeGreaterThan(0)
+    const before = await pictures()
+    for (let i = 0; i < 12; i++) await page.mouse.move(200 + i * 30, 300)
+    if (moves) await expect.poll(pictures).toBeGreaterThan(before + 3)
+    else {
+      await page.waitForTimeout(500) // Long enough for a dozen pictures.
+      expect(await pictures()).toBeLessThanOrEqual(before + 1)
+    }
+  })
+}
+
 test('everything still works with reduced motion', async ({ page, email }) => {
   expect(email).toBeTruthy()
   await page.emulateMedia({ reducedMotion: 'reduce' })

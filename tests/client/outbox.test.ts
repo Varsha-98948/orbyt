@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { configureHttp } from '../../src/lib/http'
-import { closeOutbox, giveUp, onSync, openOutbox, replaceStore, sync, tryAgain, write } from '../../src/offline/outbox'
+import { carryOn, closeOutbox, dropText, giveUp, keepText, leftText, onSync, openOutbox, replaceStore, sync, tryAgain, write, writeDown } from '../../src/offline/outbox'
 import type { Operation, OperationStore } from '../../src/offline/store'
 import { memoryStore } from './fixtures/memoryStore'
 
@@ -94,6 +94,78 @@ describe('changes without a connection', () => {
     answer = offline
     replaceStore({ ...store, put: () => Promise.reject(new Error('full')) })
     await expect(rename('New')).rejects.toMatchObject({ status: 0 })
+  })
+})
+
+describe('a page that is left before the device has stored everything', () => {
+  const words = (content: string) => ({ pageId: 'p1', blocks: [{ id: 'b', type: 'paragraph' as const, content, properties: {} }], baseRevision: 3 })
+  const notes = () => Object.keys(localStorage).filter((k) => k.startsWith('orbyt:left:'))
+  let abort: ((why: Error) => void)[] = []
+  /** Storage that has not finished yet when the page goes away, which then breaks it off. */
+  const slow = () => replaceStore({ ...store, put: () => new Promise((_, reject) => abort.push(reject)) })
+  /** The next start: a new page, and storage that works. */
+  const restart = async (user = 'me') => {
+    closeOutbox()
+    replaceStore(store)
+    abort.forEach((f) => f(new Error('the page is gone')))
+    abort = []
+    await settle()
+    await openOutbox(user)
+  }
+  beforeEach(() => { localStorage.clear(); carryOn() })
+  afterEach(carryOn)
+
+  it('finds the last words again, once, in place of older ones', async () => {
+    await keepText(words('old'), 't1')
+    slow()
+    void keepText(words('old and new'), 't2').catch(() => {})
+    void keepText(words('newest'), 't2').catch(() => {})
+    writeDown({ gone: true })
+    // Browsers report the page as hidden after it was closed.
+    writeDown({ gone: false })
+    expect(notes()).toHaveLength(2)
+    await restart()
+    expect(notes()).toEqual([])
+    expect((await waiting()).map((o) => [o.id, o.text?.blocks[0].content, o.tab])).toEqual([['t1', 'old', undefined], ['t2', 'newest', undefined]])
+    expect(await leftText('p1')).toHaveLength(2)
+  })
+
+  it('leaves nothing behind when the page stays or its text arrives', async () => {
+    await keepText(words('a'), 't1')
+    writeDown({ gone: false })
+    expect(notes()).toHaveLength(1)
+    carryOn()
+    expect(notes()).toEqual([])
+    writeDown({ gone: true })
+    dropText('t1')
+    await settle()
+    expect(notes()).toEqual([])
+    await restart()
+    expect(await waiting()).toEqual([])
+  })
+
+  it('asks the server before repeating a change', async () => {
+    answer = offline
+    slow()
+    void rename('New').catch(() => {})
+    await settle()
+    writeDown({ gone: true })
+    answer = ok
+    calls = []
+    await restart()
+    await sync()
+    expect(calls).toMatchObject([{ again: true, body: { title: 'New' } }])
+  })
+
+  it('shows it to nobody else', async () => {
+    slow()
+    void keepText(words('private'), 't1').catch(() => {})
+    writeDown({ gone: true })
+    await restart('you')
+    expect(await waiting('you')).toEqual([])
+    expect(notes()).toHaveLength(1)
+    await restart('me')
+    expect(await waiting('me')).toHaveLength(1)
   })
 })
 

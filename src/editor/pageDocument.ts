@@ -1,7 +1,7 @@
 import { api } from '../lib/api'
 import { ApiError, errorMessage } from '../lib/http'
 import type { Block } from '../lib/types'
-import { dropText, keepText, leftText, letGo, newPageBlocks, noteText } from '../offline/outbox'
+import { carryOn, dropText, keepText, leftText, letGo, newPageBlocks, noteText, writeDown } from '../offline/outbox'
 import type { Operation } from '../offline/store'
 import { mergeBlocks, newBlock, sameBlocks } from './blocks'
 
@@ -433,21 +433,26 @@ export const documents = new DocumentRegistry()
 
 /** Saves when the tab is hidden or closed, retries when the network returns, and warns before losing text. */
 export function guardUnsavedText(): () => void {
-  const onHide = () => {
-    if (document.visibilityState === 'hidden') void documents.flushAll({ closing: true })
+  // First written down, which can't fail for lack of time, then sent, which can.
+  const leave = (gone: boolean) => {
+    writeDown({ gone })
+    void documents.flushAll({ closing: true })
   }
-  const onPageHide = () => void documents.flushAll({ closing: true })
+  const onHide = () => (document.visibilityState === 'hidden' ? leave(false) : carryOn())
+  const onPageHide = () => leave(true)
   const onOnline = () => void documents.retryAll()
   const onBeforeUnload = (e: BeforeUnloadEvent) => {
     if (documents.hasUnsaved) e.preventDefault()
   }
   document.addEventListener('visibilitychange', onHide)
   window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('pageshow', carryOn)
   window.addEventListener('online', onOnline)
   window.addEventListener('beforeunload', onBeforeUnload)
   return () => {
     document.removeEventListener('visibilitychange', onHide)
     window.removeEventListener('pagehide', onPageHide)
+    window.removeEventListener('pageshow', carryOn)
     window.removeEventListener('online', onOnline)
     window.removeEventListener('beforeunload', onBeforeUnload)
   }

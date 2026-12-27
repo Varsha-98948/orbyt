@@ -11,13 +11,15 @@ Of the 77 audit findings, 67 are fixed and proven, 5 are fixed with part of the 
 ## What changed
 
 **Latest: a desktop app, work without a connection, and hosting on Vercel** (on the branch `web-and-desktop`, needs migration `0006`)
-- A Tauri 2 app for Windows around the same interface. It opens without the website. It has not been compiled yet; the check on GitHub does that.
+- A Tauri 2 app for Windows around the same interface. It opens without the website. GitHub compiles it; it has not been installed and tried yet.
 - Without a connection, new pages, writing, names, moves, pins, tasks and deadlines are kept on the device, shown as such, and sent afterwards: once each, in order, and only for the person who made them. If somebody changed the same thing meanwhile, the person chooses.
 - `/download` offers the newest published release from GitHub. Until there is one, it says that the app is coming.
 - A version tag builds the installers and leaves a draft release. A person publishes it.
 - The same server code runs as one Vercel Function in Singapore. Northflank stays possible.
-- The animated background holds still on computers without a graphics card. Before, moving the pointer there kept more than eight processor cores busy.
+- The animated background holds still on computers without a graphics card. Before, moving the pointer there kept more than eight processor cores busy. Some browsers call drawing on the processor fast, so Orbyt also looks at the name of the driver.
 - CI on GitHub builds before it tests, and runs the browser tests in four parts. Its first run had failed for these reasons.
+- Text typed right before a reload is kept again. The work on offline writing had made that depend on time that a closing page doesn't have.
+- A swipe on the mode button counts while the last change of mode is still being animated.
 
 **Before that: an orbit, a dashboard, and one's own look** (committed by the owner, needs migration `0005`)
 - The bar is an orbit: the open mode is in the middle, and the others swing out around it. It can still be a sidebar.
@@ -73,8 +75,8 @@ Of the 77 audit findings, 67 are fixed and proven, 5 are fixed with part of the 
 | --- | --- |
 | Types | Pass |
 | Lint | No errors, 29 warnings, all style advice |
-| Server and client tests | 354 pass, 1 skipped (stop signal; Linux only) |
-| Browser tests | All 132 pass |
+| Server and client tests | 358 pass, 1 skipped (stop signal; Linux only) |
+| Browser tests | All 138 pass, in the browser that CI uses, limited to four processor threads for two tests at a time |
 | Accessibility rules (WCAG 2.2 AA, automatic) | Pass on every screen checked, in all 14 themes, light and dark |
 | Production build | Pass |
 

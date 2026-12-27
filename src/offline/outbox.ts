@@ -53,6 +53,7 @@ const touched = new Set<string>()
 function persist(owner: string, id: string, operation: Operation | null): Promise<void> {
   wanted.set(id, operation)
   touched.add(id)
+  if (!operation) tearUp(id)
   const current = writing.get(id)
   if (current) return current
   const work = (async () => {
@@ -61,6 +62,7 @@ function persist(owner: string, id: string, operation: Operation | null): Promis
       wanted.delete(id)
       await (next ? store.put(next) : store.remove(owner, id))
     }
+    if (!leaving) tearUp(id)
   })().finally(() => writing.delete(id))
   writing.set(id, work)
   return work
@@ -73,6 +75,53 @@ const drop = (operation: Operation) => {
   known.delete(operation.id)
   return persist(operation.user, operation.id, null)
 }
+
+// The device stores in the background, which a page that is being closed can't wait for. So on the way out, whatever may
+// not be stored yet is also written down in the browser's simpler storage, which is done at once. The next start reads it.
+const notePrefix = (owner: string) => `orbyt:left:${owner}:`
+/** What this tab has written down, and under which name. */
+const noted = new Map<string, string>()
+let leaving = false
+function tearUp(id: string) {
+  const key = noted.get(id)
+  if (!key) return
+  noted.delete(id)
+  try { localStorage.removeItem(key) } catch { /* Then nothing was written either. */ }
+}
+/** @param gone Whether the page is closing. A hidden one may live on, and then goes on with its text itself. */
+export function writeDown({ gone }: { gone: boolean }) {
+  // Browsers say "hidden" once more after "closing", which changes nothing.
+  leaving ||= gone
+  for (const o of known.values()) {
+    if (!writing.has(o.id) && !(o.text && inHand.has(o.id))) continue
+    try {
+      // Whether a request arrived can't be known any more, so the server is asked before it is repeated.
+      localStorage.setItem(notePrefix(o.user) + o.id, JSON.stringify({ ...o, tab: leaving ? undefined : TAB, sent: o.call ? true : undefined } satisfies Operation))
+      noted.set(o.id, notePrefix(o.user) + o.id)
+    } catch {
+      // Full or blocked. The device's own storage may still make it.
+    }
+  }
+}
+/** The page is back on screen. */
+export function carryOn() {
+  leaving = false
+  for (const id of [...noted.keys()]) if (!writing.has(id)) tearUp(id)
+}
+async function adoptNotes(owner: string) {
+  const keys = Object.keys(localStorage).filter((k) => k.startsWith(notePrefix(owner)))
+  if (!keys.length) return
+  const open = await openTabs()
+  for (const key of keys) {
+    let o: Operation | null = null
+    try { o = JSON.parse(localStorage.getItem(key) ?? 'null') as Operation | null } catch { /* Unreadable. */ }
+    if (o?.tab && open.has(o.tab)) continue
+    // Under its old name, so it takes the place of whatever was stored last.
+    if (o?.id && o.user === owner) await keep({ ...o, tab: undefined })
+    localStorage.removeItem(key)
+  }
+}
+
 const nextOrder = () => (lastOrder = Math.max(lastOrder + 1, Date.now()))
 
 async function read(owner: string) {
@@ -94,6 +143,7 @@ export async function openOutbox(userId: string) {
   try {
     await read(userId)
     await adoptOldDrafts(userId)
+    await adoptNotes(userId)
   } catch {
     // Storage is blocked, as in some private windows. Everything still works while there is a connection.
   }
