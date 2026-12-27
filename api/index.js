@@ -1,4 +1,4 @@
-// The same API as `npm start`, as one Vercel Function. Vercel serves the built interface itself; see vercel.mjs.
+// The same API as `npm start`, as one Vercel Function. Vercel serves the built interface itself; see vercel.json.
 import { timingSafeEqual } from 'node:crypto';
 import { waitUntil } from '@vercel/functions';
 import { loadConfig } from '../server/config.js';

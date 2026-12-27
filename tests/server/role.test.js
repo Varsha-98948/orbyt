@@ -76,3 +76,14 @@ it('the restricted role cannot change tables, accounts, sessions or migrations',
     'DELETE FROM public.orbyt_migrations', 'UPDATE public.orbyt_meta SET value = $$x$$',
   ]) await expect(asApp((tx) => tx.query(sql)), sql).rejects.toThrow(/permission denied|must be owner/);
 });
+
+it('the restricted role reaches every table in use, and of a session only what a check needs', async () => {
+  const { rows } = await h.stack.pg.query(`SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
+    AND NOT has_table_privilege('orbyt_app', oid, 'SELECT')`);
+  expect(rows).toEqual([]);
+  await asApp((tx) => tx.query('SELECT "userId", token, "expiresAt" FROM neon_auth.session'));
+  for (const sql of [
+    'SELECT * FROM neon_auth.session', 'SELECT "ipAddress" FROM neon_auth.session',
+    'UPDATE public.workspace_blueprints SET name = $$x$$', 'UPDATE public.workspace_page_revisions SET title = $$x$$', 'TRUNCATE public.workspace_pages',
+  ]) await expect(asApp((tx) => tx.query(sql)), sql).rejects.toThrow(/permission denied/);
+});

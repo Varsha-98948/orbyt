@@ -1,5 +1,8 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { securityHeaders } from '../../server/static.js';
 import { startHarness } from '../support/harness.js';
 import { startNeonHttp } from '../support/neon-http.js';
 
@@ -57,12 +60,22 @@ describe('on Vercel', () => {
 });
 
 describe('the Vercel settings', () => {
-  it('send the same security headers as the Node server', async () => {
-    vi.stubEnv('VITE_NEON_AUTH_URL', 'https://auth.example.com/neondb/auth');
-    const { config } = await import('../../vercel.mjs');
-    const all = Object.fromEntries(config.headers[0].headers.map((x) => [x.key, x.value]));
-    expect(all['Content-Security-Policy']).toContain("connect-src 'self' https://auth.example.com;");
-    expect(all['Strict-Transport-Security']).toBeTruthy();
+  const config = JSON.parse(readFileSync('vercel.json', 'utf8'));
+  const all = Object.fromEntries(config.headers[0].headers.map((x) => [x.key, x.value]));
+  const authOrigin = /connect-src 'self' (https:\/\/\S+);/.exec(all['Content-Security-Policy'])[1];
+
+  it('send the same security headers as the Node server', () => {
+    expect(all).toEqual(securityHeaders({ authOrigin, https: true }));
+  });
+
+  it('stop the build when the sign-in address is missing or another one', () => {
+    const check = (env) => spawnSync(process.execPath, ['scripts/check-vercel.mjs'], { env: { ...process.env, VITE_NEON_AUTH_URL: '', ...env } }).status;
+    expect(check({ VITE_NEON_AUTH_URL: `${authOrigin}/neondb/auth` })).toBe(0);
+    expect(check({})).toBe(1);
+    expect(check({ VITE_NEON_AUTH_URL: 'https://auth.example.com/neondb/auth' })).toBe(1);
+  });
+
+  it('send every address without a file ending to the interface', () => {
     const spa = new RegExp(`^${config.rewrites[1].source}$`);
     for (const path of ['/', '/pages', '/pages/0b1c', '/s/abc_-1', '/download']) expect(spa.test(path)).toBe(true);
     for (const path of ['/api/health', '/assets/x.js', '/favicon.svg']) expect(spa.test(path)).toBe(false);

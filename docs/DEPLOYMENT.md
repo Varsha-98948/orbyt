@@ -9,7 +9,7 @@
 | Cost | Free on the Hobby plan, which is for **personal, non-commercial use only** | About $5–6 a month |
 | Scheduled recipes | Within about half an hour of their time, later when GitHub is busy | To the minute |
 | Request limits | Counted per function instance, so looser | Counted exactly |
-| Holds | [vercel.mjs](../vercel.mjs), [api/index.js](../api/index.js) | `npm start` |
+| Holds | [vercel.json](../vercel.json), [api/index.js](../api/index.js) | `npm start` |
 
 Both run the same server code. Use one of them: the desktop app and shared links carry the site's address.
 
@@ -21,11 +21,11 @@ Both run the same server code. Use one of them: the desktop app and shared links
 | API | One function, Node 24, in Singapore (`sin1`), up to 60 seconds |
 | Schedules | Looked at after ordinary requests, at most once a minute; when a recipe or a call from outside needs it; from GitHub every 30 minutes ([schedule.yml](../.github/workflows/schedule.yml)); and once a day by Vercel itself, the most that Hobby allows |
 
-Settings, for the **Production** environment only. A preview with production settings refuses to answer, so that a branch can never write to real data.
+Settings, for the **Production** environment only. `VITE_NEON_AUTH_URL` may also be set for Preview: it is public, and lets a pull request show that it builds. A preview with production settings refuses to answer, so that a branch can never write to real data.
 
 | Variable | Value |
 | --- | --- |
-| `VITE_NEON_AUTH_URL` | Neon Auth address of the production branch. Public. The build stops without it |
+| `VITE_NEON_AUTH_URL` | Neon Auth address of the production branch. Public. The build stops without it, or if its host is not the one in the `Content-Security-Policy` in `vercel.json` |
 | `DATABASE_URL` | **Secret.** Pooled connection string, for the `orbyt_app` role |
 | `ORBYT_ENV` | `production` |
 | `CRON_SECRET` | **Secret**, 16 characters or more. The same value goes into the GitHub secret `CRON_SECRET` |
@@ -34,7 +34,7 @@ Settings, for the **Production** environment only. A preview with production set
 
 After the first deploy, check that API answers carry an `x-vercel-id` with `sin1` in it. If not, choose Singapore under Settings → Functions.
 
-To go back: Deployments → an earlier one → Promote to Production. The build itself was checked with `vercel build` on this computer; nothing has been deployed.
+To go back: Deployments → an earlier one → Promote to Production. Vercel checks the settings file before it runs anything, so it has to be plain JSON: a file that works them out in code is refused.
 
 ## One Node service
 
